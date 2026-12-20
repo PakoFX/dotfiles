@@ -62,6 +62,12 @@ Como todo queda enlazado, lo que edites en `~/.config` ya está en el repo: `git
 | `Alt + h` / `Alt + l` | tab anterior / siguiente |
 | `Alt + n` | pane a la derecha |
 | `Alt + \|` | pane abajo (tecla a la izquierda del 1 en teclado latino) |
+| `SUPER + CTRL + W` | selector de fondos (también como app "Fondos de pantalla") |
+| `SUPER + SHIFT + G` | grabar pantalla con el audio de la compu (otra vez = detener) · `SUPER + ALT + G` con micrófono |
+| `SUPER + SHIFT + C` | copiar el color HEX de cualquier punto de la pantalla |
+| `SUPER + .` | emojis (se copian; pegar con `Ctrl + V`) |
+| `SUPER + SHIFT + L` | luz nocturna on/off (sola de 20:00 a 7:00) |
+| clic / clic derecho en la hora de la barra | calendario / alarmas |
 
 ## Fondo animado
 
@@ -76,3 +82,28 @@ uv run --with numpy --with pillow python render.py ~/.config/hypr/wall/code4u-lo
 ```
 
 Con `intel-media-driver` (VA-API) consume ~6 % de un núcleo.
+
+## Fondos de Wallpaper Engine
+
+`SUPER + CTRL + W` abre el selector: un fondo distinto por pantalla (o el mismo en todas),
+el de CODE4U o cualquiera del Workshop de Wallpaper Engine (video, escena o web), con el
+volumen del fondo, **VIDRIO** (qué tanto se ve el fondo a través de las ventanas y
+desenfoque) y un atajo al Workshop de Steam. Lo que suscribas en Steam aparece solo.
+
+- Video → `mpvpaper` · escena → `linux-wallpaperengine` · web → `wall/web` (WebKitGTK).
+- Hace falta Wallpaper Engine comprado e instalado en Steam (los fondos vienen de ahí).
+- **Colores según el fondo** (opcional, apagado por defecto): desde el mismo selector, o
+  `~/.config/code4u/wall/theme on|off`. Saca la paleta del fondo con `matugen` y recolorea
+  los archivos que usan la paleta de CODE4U tomando su versión de git como plantilla.
+  Con los colores activados esos archivos salen como modificados en `git status`;
+  `theme off` los regresa a como están en el repo. Los que tengan cambios propios no se tocan.
+
+## Calendario, alarmas y extras
+
+- **Calendario** (clic en la hora): meses, días con alarma y número de semana.
+- **Alarmas** (clic derecho en la hora): una vez o por días de la semana, con nombre.
+  Suenan aunque el panel esté cerrado (`code4u-alarmas.timer`), con notificación de
+  *Posponer 5 min* / *Detener*. Se guardan en `~/.local/state/code4u/alarmas.json`.
+- **Batería baja** (`code4u-bateria.timer`): aviso al 20 % y 10 %; al 5 % suspende si no se conecta el cargador.
+- **Luz nocturna**: `hyprsunset` con horario en `config/hypr/hyprsunset.conf`.
+- Los paneles usan los colores del tema GTK (`config/gtk-4.0/gtk.css`), sin estilo propio.

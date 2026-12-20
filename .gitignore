@@ -2,3 +2,4 @@
 *.pre-code4u-*
 config/zellij/plugins/
 __pycache__/
+config/kitty/vidrio.conf

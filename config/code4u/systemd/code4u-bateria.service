@@ -1,0 +1,6 @@
+[Unit]
+Description=Avisos de batería baja
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/code4u/bateria

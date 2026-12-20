@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# CODE4U · "vidrio": qué tanto se ve el fondo a través de las ventanas.
+#   vidrio                  → muestra el ajuste actual
+#   vidrio 60               → opacidad de kitty al 60 % (las demás ventanas translúcidas escalan igual)
+#   vidrio blur on|off      → desenfoque del fondo detrás de las ventanas (ayuda a leer)
+#   vidrio aplicar          → vuelve a aplicar lo guardado (lo usa el arranque)
+#
+# Se guarda en ~/.local/state/code4u/vidrio y lo leen:
+#   - hyprland.lua (opacidad de Thunar/Spotify/Discord y el blur) → se recarga Hyprland
+#   - kitty, por include de ~/.config/kitty/vidrio.conf          → se recarga kitty
+import os, subprocess, sys
+
+HOME = os.path.expanduser("~")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u/vidrio")
+KITTY = os.path.join(HOME, ".config/kitty/vidrio.conf")
+DEFAULT = {"opacidad": "42", "blur": "off"}   # lo de CODE4U
+
+
+def load():
+    cfg = dict(DEFAULT)
+    try:
+        with open(STATE) as f:
+            for line in f:
+                if "=" in line:
+                    k, v = line.strip().split("=", 1)
+                    cfg[k] = v
+    except OSError:
+        pass
+    return cfg
+
+
+def save(cfg):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w") as f:
+        f.write("".join(f"{k}={v}\n" for k, v in cfg.items()))
+
+
+def apply(cfg):
+    op = max(10, min(100, int(cfg["opacidad"]))) / 100
+    with open(KITTY, "w") as f:
+        f.write("# Generado por ~/.config/code4u/wall/vidrio (no editar a mano)\n")
+        f.write(f"background_opacity {op:.2f}\n")
+    subprocess.run(["pkill", "-SIGUSR1", "-x", "kitty"], capture_output=True)
+    subprocess.run(["hyprctl", "reload"], capture_output=True)
+
+
+def main():
+    cfg = load()
+    a = sys.argv[1:]
+    if not a:
+        print(f"opacidad {cfg['opacidad']}%  ·  desenfoque {'sí' if cfg['blur'] == 'on' else 'no'}")
+        return
+    if a[0] == "blur" and len(a) > 1 and a[1] in ("on", "off"):
+        cfg["blur"] = a[1]
+    elif a[0].isdigit():
+        cfg["opacidad"] = str(max(10, min(100, int(a[0]))))
+    elif a[0] != "aplicar":
+        sys.exit("uso: vidrio [PORCENTAJE | blur on|off | aplicar]")
+    save(cfg)
+    apply(cfg)
+
+
+if __name__ == "__main__":
+    main()

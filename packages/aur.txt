@@ -1,3 +1,4 @@
+linux-wallpaperengine-git
 mpvpaper
 vesktop-bin
 yay-bin

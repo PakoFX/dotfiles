@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+# CODE4U · reproductor de fondos WEB de Wallpaper Engine (WebKitGTK + capa de fondo de Hyprland).
+# Lo arranca wall/start; también se puede probar a mano:
+#   web [--volume 0-100] [--sound MONITOR] MONITOR=/ruta/al/index.html [MONITOR=...]
+#   (--sound se puede repetir: solo esas pantallas suenan; sin --sound suenan todas)
+#
+# linux-wallpaperengine truena con los fondos web en esta laptop (su Chromium interno
+# aborta al iniciar), así que estos fondos se muestran aquí. Se simula la API de
+# Wallpaper Engine para que el fondo reciba sus ajustes (los valores por defecto de su
+# project.json) y no se rompa al pedir audio o datos de música.
+import json, os, sys
+
+# gtk4-layer-shell tiene que cargarse antes que libwayland: se vuelve a lanzar con LD_PRELOAD
+LIB = "/usr/lib/libgtk4-layer-shell.so"
+if os.path.exists(LIB) and LIB not in os.environ.get("LD_PRELOAD", ""):
+    os.environ["LD_PRELOAD"] = (LIB + " " + os.environ.get("LD_PRELOAD", "")).strip()
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("WebKit", "6.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gdk, Gtk, Gtk4LayerShell as Layer, WebKit
+
+SHIM = r"""
+(() => {
+  const props = %(props)s, volume = %(volume)f;
+  const noop = () => {};
+  // Audio: los visualizadores reciben 128 valores; sin captura real, van en silencio
+  window.wallpaperRegisterAudioListener = (cb) => {
+    const zeros = new Array(128).fill(0);
+    setInterval(() => { try { cb(zeros); } catch (e) {} }, 1000 / 30);
+  };
+  for (const name of ["wallpaperRegisterMediaStatusListener", "wallpaperRegisterMediaPropertiesListener",
+                      "wallpaperRegisterMediaThumbnailListener", "wallpaperRegisterMediaPlaybackListener",
+                      "wallpaperRegisterMediaTimelineListener"]) window[name] = noop;
+  window.wallpaperRequestRandomFileForProperty = (_p, cb) => { try { cb && cb(null); } catch (e) {} };
+  // Ajustes del fondo: se le pasan cuando ya definió su wallpaperPropertyListener
+  let sent = false;
+  const apply = () => {
+    const l = window.wallpaperPropertyListener;
+    if (!l || sent) return;
+    sent = true;
+    try { l.applyGeneralProperties && l.applyGeneralProperties({ fps: 60 }); } catch (e) { console.error(e); }
+    try { l.applyUserProperties && l.applyUserProperties(props); } catch (e) { console.error(e); }
+    try { l.setPaused && l.setPaused(false); } catch (e) {}
+  };
+  window.addEventListener("load", () => { apply(); setTimeout(apply, 500); setTimeout(apply, 2000); });
+  // Volumen de videos/audios del fondo
+  document.addEventListener("play", (e) => { try { e.target.volume = volume; } catch (_) {} }, true);
+})();
+"""
+
+
+def user_props(index_html):
+    """{nombre: {value: ...}} con los valores por defecto del project.json del fondo."""
+    try:
+        with open(os.path.join(os.path.dirname(index_html), "project.json"), encoding="utf-8-sig") as f:
+            p = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    props = (p.get("general") or {}).get("properties") or {}
+    return {k: {"value": v.get("value")} for k, v in props.items() if isinstance(v, dict) and "value" in v}
+
+
+def make_view(index_html, volume):
+    settings = WebKit.Settings()
+    settings.set_enable_webgl(True)
+    settings.set_allow_file_access_from_file_urls(True)
+    settings.set_allow_universal_access_from_file_urls(True)
+    settings.set_media_playback_requires_user_gesture(False)
+    settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.ALWAYS)
+    settings.set_enable_developer_extras(False)
+
+    manager = WebKit.UserContentManager()
+    shim = SHIM % {"props": json.dumps(user_props(index_html)), "volume": volume / 100}
+    manager.add_script(WebKit.UserScript.new(
+        shim, WebKit.UserContentInjectedFrames.ALL_FRAMES,
+        WebKit.UserScriptInjectionTime.START, None, None))
+
+    view = WebKit.WebView(settings=settings, user_content_manager=manager)
+    view.set_is_muted(volume <= 0)
+    view.set_background_color(Gdk.RGBA(0, 0, 0, 1))
+    view.load_uri("file://" + os.path.abspath(index_html))
+    return view
+
+
+def on_activate(app, targets, volume, sound):
+    monitors = {}
+    mons = Gdk.Display.get_default().get_monitors()
+    for i in range(mons.get_n_items()):
+        m = mons.get_item(i)
+        monitors[m.get_connector()] = m
+
+    shown = 0
+    for name, index_html in targets:
+        mon = monitors.get(name)
+        if mon is None or not os.path.isfile(index_html):
+            continue
+        win = Gtk.ApplicationWindow(application=app)
+        Layer.init_for_window(win)
+        Layer.set_namespace(win, "code4u-wall")
+        Layer.set_layer(win, Layer.Layer.BACKGROUND)
+        Layer.set_monitor(win, mon)
+        for edge in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_anchor(win, edge, True)
+        Layer.set_exclusive_zone(win, -1)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.NONE)
+        win.set_child(make_view(index_html, volume if (not sound or name in sound) else 0))
+        win.present()
+        shown += 1
+    if not shown:
+        app.quit()
+
+
+def main():
+    args = sys.argv[1:]
+    volume, sound, targets = 0, set(), []
+    while args:
+        a = args.pop(0)
+        if a == "--volume" and args:
+            volume = max(0, min(100, int(args.pop(0))))
+        elif a == "--sound" and args:
+            sound.add(args.pop(0))
+        elif "=" in a:
+            targets.append(a.split("=", 1))
+    if not targets:
+        sys.exit("uso: web [--volume N] [--sound MONITOR] MONITOR=/ruta/index.html ...")
+    app = Gtk.Application(application_id=None)
+    app.connect("activate", on_activate, targets, volume, sound)
+    app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    main()

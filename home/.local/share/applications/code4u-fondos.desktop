@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Fondos de pantalla
+GenericName=Selector de fondos
+Comment=Elegir fondo por pantalla (CODE4U y Wallpaper Engine), sonido y Workshop de Steam
+Exec=sh -c "\\$HOME/.config/code4u/wall/pick"
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;fondo;wallpaper engine;tema;colores;

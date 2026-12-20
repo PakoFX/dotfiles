@@ -12,6 +12,28 @@ local C = {
 }
 local function rgba(hex, a) return "rgba(" .. hex .. (a or "ff") .. ")" end
 
+-- "Vidrio": qué tanto se ve el fondo a través de las ventanas. Se ajusta desde el
+-- selector de fondos (SUPER + CTRL + W → VIDRIO) o con ~/.config/code4u/wall/vidrio.
+-- opacidad 42 = lo diseñado para CODE4U; 100 = ventanas sólidas.
+local V = { opacidad = 42, blur = "off" }
+do
+    local dir = os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")
+    local f = io.open(dir .. "/code4u/vidrio", "r")
+    if f then
+        for line in f:lines() do
+            local k, v = line:match("^(%w+)=(.*)$")
+            if k then V[k] = v end
+        end
+        f:close()
+    end
+    V.opacidad = tonumber(V.opacidad) or 42
+end
+local vidrio_t = (1 - V.opacidad / 100) / 0.58          -- 1 = como se diseñó
+local function glass(a, i)                               -- opacidad de ventana escalada
+    local function s(x) return math.max(0.15, math.min(1, 1 - (1 - x) * vidrio_t)) end
+    return string.format("%.2f %.2f", s(a), s(i))
+end
+
 ------------------
 ---- MONITORS ----
 ------------------
@@ -21,6 +43,24 @@ hl.monitor({
     position = "auto",
     scale    = 1,      -- nativo (1.5 y 1.25 se veían gigantes)
 })
+
+-- Al conectar/desconectar un monitor, volver a poner el fondo para que cubra
+-- las pantallas que haya (linux-wallpaperengine no lo hace solo).
+-- Se ignoran los primeros segundos: al arrancar, el fondo lo pone AUTOSTART.
+local fondo_listo, fondo_pendiente = false, 0
+hl.on("hyprland.start", function()
+    hl.timer(function() fondo_listo = true end, { timeout = 8000, type = "oneshot" })
+end)
+local function refrescar_fondo()
+    if not fondo_listo then return end
+    fondo_pendiente = fondo_pendiente + 1
+    local mio = fondo_pendiente
+    hl.timer(function()
+        if mio == fondo_pendiente then hl.exec_cmd("~/.config/code4u/wall/start") end
+    end, { timeout = 2000, type = "oneshot" })
+end
+hl.on("monitor.added",   refrescar_fondo)
+hl.on("monitor.removed", refrescar_fondo)
 
 ---------------------
 ---- MY PROGRAMS ----
@@ -41,6 +81,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("waybar")
     hl.exec_cmd("command -v swaync >/dev/null && swaync || mako")   -- avisos tipo boleto
     hl.exec_cmd("hypridle")
+    hl.exec_cmd("hyprsunset")   -- luz nocturna automática (~/.config/hypr/hyprsunset.conf)
     hl.exec_cmd("udiskie --automount --notify --tray")   -- monta USBs solito
     hl.exec_cmd("~/.config/code4u/sfx/usbwatch")
     hl.exec_cmd("command -v cliphist >/dev/null && wl-paste --type text --watch cliphist store")
@@ -92,7 +133,14 @@ hl.config({
             color_inactive = "rgba(00000000)",
         },
 
-        blur = { enabled = false }, -- sin blur: transparencia limpia sobre el mapa
+        -- sin blur por defecto (transparencia limpia sobre el mapa); se activa desde VIDRIO
+        blur = {
+            enabled           = V.blur == "on",
+            size              = 8,
+            passes            = 3,
+            new_optimizations = true,
+            xray              = false,
+        },
     },
 
     animations = { enabled = true },
@@ -164,6 +212,7 @@ hl.bind(mainMod .. " + M",      hl.dsp.exec_cmd("command -v hyprshutdown >/dev/n
 hl.bind(mainMod .. " + E",      hl.dsp.exec_cmd(fileManager))
 hl.bind(mainMod .. " + B",      hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + V",      hl.dsp.exec_cmd("~/.config/code4u/clip"))          -- historial del portapapeles
+hl.bind(mainMod .. " + CTRL + W", hl.dsp.exec_cmd("~/.config/code4u/wall/pick"))     -- selector de fondos (también como app "Fondos de pantalla")
 hl.bind(mainMod .. " + SHIFT + V", hl.dsp.window.float({ action = "toggle" }))  -- ventana flotante
 hl.bind(mainMod .. " + F",      hl.dsp.window.fullscreen())
 hl.bind(mainMod .. " + SPACE",  hl.dsp.exec_cmd(sfx .. " launch & " .. menu))     -- pantalla de andenes
@@ -187,6 +236,14 @@ hl.bind("ALT + Print",               hl.dsp.exec_cmd("~/.config/code4u/shot wind
 hl.bind(mainMod .. " + SHIFT + S",   hl.dsp.exec_cmd("~/.config/code4u/shot region"))   -- como en Windows
 hl.bind(mainMod .. " + SHIFT + W",   hl.dsp.exec_cmd("~/.config/code4u/shot window"))
 hl.bind(mainMod .. " + SHIFT + A",   hl.dsp.exec_cmd("~/.config/code4u/shot edit"))     -- capturar y anotar
+
+-- Grabar pantalla, color, emojis, luz nocturna, calculadora
+hl.bind(mainMod .. " + SHIFT + G",   hl.dsp.exec_cmd("~/.config/code4u/grabar"))        -- grabar (otra vez = detener)
+hl.bind(mainMod .. " + ALT + G",     hl.dsp.exec_cmd("~/.config/code4u/grabar mic"))    -- grabar con micrófono
+hl.bind(mainMod .. " + SHIFT + C",   hl.dsp.exec_cmd("~/.config/code4u/color"))         -- copiar un color de la pantalla
+hl.bind(mainMod .. " + period",      hl.dsp.exec_cmd("~/.config/code4u/emoji"))         -- emojis, como en Windows
+hl.bind(mainMod .. " + SHIFT + L",   hl.dsp.exec_cmd("~/.config/code4u/luz"))           -- luz nocturna
+hl.bind("XF86Calculator",            hl.dsp.exec_cmd("gnome-calculator"))
 
 -- Foco con flechas
 hl.bind(mainMod .. " + left",  hl.dsp.focus({ direction = "left" }))
@@ -265,19 +322,19 @@ hl.window_rule({
 hl.window_rule({
     name    = "thunar-glass",
     match   = { class = "^([Tt]hunar)$" },
-    opacity = "0.72 0.65",
+    opacity = glass(0.72, 0.65),
 })
 
 -- Spotify translúcido como Thunar (CEF no deja fondo rgba: opacidad de ventana)
 hl.window_rule({
     name    = "spotify-glass",
     match   = { class = "^([Ss]potify)$" },
-    opacity = "0.75 0.68",
+    opacity = glass(0.75, 0.68),
 })
 
 -- Discord: además del vidrio del CSS, un extra de transparencia de ventana
 hl.window_rule({
     name    = "vesktop-glass",
     match   = { class = "^(vesktop|discord)$" },
-    opacity = "0.85 0.78",
+    opacity = glass(0.85, 0.78),
 })

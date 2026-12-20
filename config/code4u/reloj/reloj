@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+# Calendario y alarmas de la barra.
+#   reloj calendario   → abre/cierra el calendario (clic en la fecha)
+#   reloj alarmas      → abre/cierra el panel de alarmas (clic en la hora)
+#   reloj barra        → JSON de la hora para waybar (con la próxima alarma en el tooltip)
+#   reloj revisar      → lo corre cada minuto el timer de systemd: hace sonar las alarmas que tocan
+#   reloj sonar <id>   → suena una alarma (notificación con Posponer / Detener)
+# Las alarmas viven en ~/.local/state/code4u/alarmas.json.
+import datetime as dt, json, os, signal, subprocess, sys, threading, time, uuid
+
+HOME = os.path.expanduser("~")
+HERE = os.path.dirname(os.path.realpath(__file__))
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u")
+DATA = os.path.join(STATE, "alarmas.json")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+SONIDO = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+POSPONER_MIN = 5
+SONAR_MAX_S = 120
+
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+DIAS_CORTO = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+DIAS_LETRA = ["L", "M", "M", "J", "V", "S", "D"]
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+         "septiembre", "octubre", "noviembre", "diciembre"]
+MESES_CORTO = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+# ---------------------------------------------------------------- datos
+def cargar():
+    try:
+        with open(DATA) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def guardar(alarmas):
+    os.makedirs(STATE, exist_ok=True)
+    tmp = DATA + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(alarmas, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, DATA)
+    subprocess.run(["pkill", "-RTMIN+9", "-x", "waybar"], capture_output=True)
+
+
+def hora_de(a):
+    h, m = a["hora"].split(":")
+    return int(h), int(m)
+
+
+def proxima(a, ahora=None):
+    """Siguiente vez que suena la alarma (datetime) o None."""
+    if not a.get("activa", True):
+        return None
+    ahora = ahora or dt.datetime.now()
+    h, m = hora_de(a)
+    if not a.get("dias"):
+        t = dt.datetime.combine(dt.date.fromisoformat(a["fecha"]), dt.time(h, m))
+        return t if t > ahora - dt.timedelta(minutes=1) else None
+    for i in range(8):
+        d = ahora.date() + dt.timedelta(days=i)
+        t = dt.datetime.combine(d, dt.time(h, m))
+        if d.weekday() in a["dias"] and t > ahora:
+            return t
+    return None
+
+
+def suena_el(a, dia):
+    """True si la alarma suena ese día."""
+    if not a.get("activa", True):
+        return False
+    if a.get("dias"):
+        return dia.weekday() in a["dias"]
+    return a.get("fecha") == dia.isoformat()
+
+
+def fecha_corta(d):
+    return f"{DIAS_CORTO[d.weekday()]} {d.day} {MESES_CORTO[d.month - 1]}"
+
+
+def cuando(t, ahora=None):
+    ahora = ahora or dt.datetime.now()
+    dias = (t.date() - ahora.date()).days
+    hhmm = t.strftime("%H:%M")
+    if dias == 0:
+        return f"hoy a las {hhmm}"
+    if dias == 1:
+        return f"mañana a las {hhmm}"
+    return f"el {fecha_corta(t)} a las {hhmm}"
+
+
+def repeticion(a):
+    d = sorted(a.get("dias") or [])
+    if not d:
+        return "Una vez · " + fecha_corta(dt.date.fromisoformat(a["fecha"]))
+    if d == list(range(7)):
+        return "Todos los días"
+    if d == list(range(5)):
+        return "Lunes a viernes"
+    if d == [5, 6]:
+        return "Fines de semana"
+    return ", ".join(DIAS_CORTO[i].capitalize() for i in d)
+
+
+def nueva(h, m, dias, etiqueta, pospuesta=False):
+    a = {"id": uuid.uuid4().hex[:8], "hora": f"{h:02d}:{m:02d}", "dias": sorted(dias),
+         "etiqueta": etiqueta.strip(), "activa": True}
+    if not dias:
+        ahora = dt.datetime.now()
+        t = dt.datetime.combine(ahora.date(), dt.time(h, m))
+        if t <= ahora:
+            t += dt.timedelta(days=1)
+        a["fecha"] = t.date().isoformat()
+    if pospuesta:
+        a["pospuesta"] = True
+    return a
+
+
+# ---------------------------------------------------------------- barra, revisar, sonar
+def barra():
+    ahora = dt.datetime.now()
+    proximas = sorted(((proxima(a, ahora), a) for a in cargar()), key=lambda x: x[0] or dt.datetime.max)
+    proximas = [p for p in proximas if p[0]]
+    hora = ahora.strftime("%H:%M")
+    texto = (f'<span weight="900" size="15pt">{hora}</span>')
+    tip = "Clic: alarmas"
+    clase = "sin-alarma"
+    if proximas:
+        t, a = proximas[0]
+        nombre = f" · {a['etiqueta']}" if a.get("etiqueta") else ""
+        tip = f"Próxima alarma {cuando(t, ahora)}{nombre}\n" + tip
+        clase = "con-alarma"
+        texto += ' <span size="9pt" rise="2pt" font_family="JetBrainsMono Nerd Font">󰀠</span>'
+    print(json.dumps({"text": texto, "tooltip": tip, "class": clase}, ensure_ascii=False), flush=True)
+
+
+def revisar():
+    ahora = dt.datetime.now().replace(second=0, microsecond=0)
+    alarmas = cargar()
+    cambio = False
+    for a in list(alarmas):
+        if not a.get("activa", True):
+            continue
+        h, m = hora_de(a)
+        if a.get("dias"):
+            candidatas = [dt.datetime.combine(ahora.date() - dt.timedelta(days=k), dt.time(h, m)) for k in (0, 1)]
+            candidatas = [t for t in candidatas if t.weekday() in a["dias"]]
+        else:
+            candidatas = [dt.datetime.combine(dt.date.fromisoformat(a["fecha"]), dt.time(h, m))]
+        for t in candidatas:
+            # suena si ya llegó su minuto, hace menos de 3 min (por si el timer se atrasó) y no ha sonado
+            if t <= ahora < t + dt.timedelta(minutes=3) and a.get("ultima") != t.isoformat(timespec="minutes"):
+                a["ultima"] = t.isoformat(timespec="minutes")
+                if not a.get("dias"):
+                    if a.get("pospuesta"):
+                        alarmas.remove(a)
+                    else:
+                        a["activa"] = False
+                cambio = True
+                subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit=alarma-{a['id']}-{int(time.time())}",
+                                os.path.realpath(__file__), "sonar", json.dumps(a, ensure_ascii=False)])
+                break
+    if cambio:
+        guardar(alarmas)
+
+
+def sonar(arg):
+    a = json.loads(arg)
+    parar = threading.Event()
+
+    def bucle():
+        fin = time.time() + SONAR_MAX_S
+        while not parar.is_set() and time.time() < fin:
+            p = subprocess.Popen(["pw-play", SONIDO])
+            while p.poll() is None and not parar.is_set():
+                time.sleep(0.1)
+            if p.poll() is None:
+                p.terminate()
+            parar.wait(0.4)
+
+    hilo = threading.Thread(target=bucle, daemon=True)
+    hilo.start()
+    titulo = a["hora"] + (f" · {a['etiqueta']}" if a.get("etiqueta") else "")
+    try:
+        r = subprocess.run(["notify-send", "--wait", "-a", "Alarma", "-u", "normal", "-t", str(SONAR_MAX_S * 1000),
+                            "-i", "alarm-symbolic", "-A", f"posponer=Posponer {POSPONER_MIN} min", "-A", "detener=Detener",
+                            titulo, "Alarma"], capture_output=True, text=True, timeout=SONAR_MAX_S + 5)
+        accion = r.stdout.strip()
+    except subprocess.TimeoutExpired:
+        accion = ""
+    parar.set()
+    if accion == "posponer":
+        t = dt.datetime.now() + dt.timedelta(minutes=POSPONER_MIN)
+        b = nueva(t.hour, t.minute, [], a.get("etiqueta", ""), pospuesta=True)
+        b["fecha"] = t.date().isoformat()
+        alarmas = cargar()
+        alarmas.append(b)
+        guardar(alarmas)
+
+
+# ---------------------------------------------------------------- ventanas (GTK4 + layer shell)
+def ventana(modo):
+    # gtk4-layer-shell tiene que cargarse antes que libwayland: se vuelve a lanzar con LD_PRELOAD
+    lib = "/usr/lib/libgtk4-layer-shell.so"
+    if os.path.exists(lib) and lib not in os.environ.get("LD_PRELOAD", ""):
+        os.environ["LD_PRELOAD"] = (lib + " " + os.environ.get("LD_PRELOAD", "")).strip()
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    # un solo panel a la vez: si este ya está abierto se cierra (toggle); si está el otro, se cambia
+    abierto = False
+    for m in ("calendario", "alarmas"):
+        pidf = os.path.join(RUN, f"code4u-reloj-{m}.pid")
+        try:
+            pid = int(open(pidf).read())
+            os.kill(pid, signal.SIGTERM)
+            abierto = abierto or m == modo
+        except (OSError, ValueError):
+            pass
+    if abierto:
+        return
+    pidf = os.path.join(RUN, f"code4u-reloj-{modo}.pid")
+    with open(pidf, "w") as f:
+        f.write(str(os.getpid()))
+
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell as Layer
+
+    css = Gtk.CssProvider()
+    css.load_from_path(os.path.join(HERE, "reloj.css"))
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def etiqueta(texto, *clases, x=0.0):
+        l = Gtk.Label(label=texto, xalign=x)
+        for c in clases:
+            l.add_css_class(c)
+        return l
+
+    def caja(vertical=True, esp=0, *clases):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=esp)
+        for c in clases:
+            b.add_css_class(c)
+        return b
+
+    def armar(app):
+        win = Gtk.ApplicationWindow(application=app)
+        win.add_css_class("reloj")
+        Layer.init_for_window(win)
+        Layer.set_namespace(win, "code4u-reloj")
+        Layer.set_layer(win, Layer.Layer.TOP)
+        Layer.set_anchor(win, Layer.Edge.TOP, True)
+        Layer.set_margin(win, Layer.Edge.TOP, 8)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.ON_DEMAND)
+
+        tarjeta = caja(True, 14, "tarjeta")
+        win.set_child(tarjeta)
+        (armar_calendario if modo == "calendario" else armar_alarmas)(tarjeta, app)
+
+        tecla = Gtk.EventControllerKey()
+        tecla.connect("key-pressed", lambda c, k, *_: (app.quit(), True)[1] if k == Gdk.KEY_Escape else False)
+        win.add_controller(tecla)
+        # se cierra al hacer clic fuera (pierde el foco)
+        estado = {"activo": False}
+
+        def foco(w, _p):
+            if w.is_active():
+                estado["activo"] = True
+            elif estado["activo"]:
+                GLib.timeout_add(150, lambda: (None if win.is_active() else app.quit()) and False)
+        win.connect("notify::is-active", foco)
+        win.present()
+
+    # ---------- calendario
+    def armar_calendario(tarjeta, app):
+        hoy = dt.date.today()
+        cal = Gtk.Calendar()
+        cal.set_show_week_numbers(False)
+        tarjeta.append(cal)
+
+        info = caja(True, 6, "dia")
+        tarjeta.append(info)
+
+        pie = caja(False, 8)
+        hoy_btn = Gtk.Button(label="Hoy")
+        hoy_btn.add_css_class("secundario")
+        alarmas_btn = Gtk.Button(label="Alarmas")
+        alarmas_btn.add_css_class("secundario")
+        alarmas_btn.set_hexpand(True)
+        alarmas_btn.set_halign(Gtk.Align.END)
+        pie.append(hoy_btn)
+        pie.append(alarmas_btn)
+        tarjeta.append(pie)
+
+        def mostrar(*_):
+            g = cal.get_date()
+            d = dt.date(g.get_year(), g.get_month(), g.get_day_of_month())
+            while (c := info.get_first_child()):
+                info.remove(c)
+            titulo = f"{DIAS[d.weekday()].capitalize()} {d.day} de {MESES[d.month - 1]}"
+            if d.year != hoy.year:
+                titulo += f" de {d.year}"
+            info.append(etiqueta(titulo, "dia-titulo"))
+            dif = (d - hoy).days
+            rel = {0: "Hoy", 1: "Mañana", -1: "Ayer"}.get(dif) or (f"En {dif} días" if dif > 0 else f"Hace {-dif} días")
+            info.append(etiqueta(f"{rel} · semana {d.isocalendar()[1]}", "sub"))
+            del_dia = sorted((a for a in cargar() if suena_el(a, d)), key=lambda a: a["hora"])
+            for a in del_dia:
+                fila = caja(False, 10, "mini")
+                fila.append(etiqueta(a["hora"], "mini-hora"))
+                fila.append(etiqueta(a.get("etiqueta") or "Alarma", "sub"))
+                info.append(fila)
+            hoy_btn.set_sensitive(d != hoy)
+
+        def ir_hoy(*_):
+            cal.select_day(GLib.DateTime.new_now_local())
+        hoy_btn.connect("clicked", ir_hoy)
+
+        def abrir_alarmas(*_):
+            subprocess.Popen([os.path.realpath(__file__), "alarmas"], start_new_session=True)
+        alarmas_btn.connect("clicked", abrir_alarmas)
+
+        cal.connect("day-selected", mostrar)
+        for s in ("next-month", "prev-month", "next-year", "prev-year"):
+            cal.connect(s, mostrar)
+        mostrar()
+
+    # ---------- alarmas
+    def armar_alarmas(tarjeta, app):
+        tarjeta.add_css_class("alarmas")
+        tarjeta.append(etiqueta("ALARMAS", "titulo"))
+
+        lista = caja(True, 6)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(330)
+        scroll.set_child(lista)
+        tarjeta.append(scroll)
+
+        tarjeta.append(Gtk.Separator())
+        tarjeta.append(etiqueta("NUEVA", "titulo"))
+
+        # hora
+        def giro(maximo, valor):
+            s = Gtk.SpinButton.new_with_range(0, maximo, 1)
+            s.set_value(valor)
+            s.set_wrap(True)
+            s.set_numeric(True)
+            s.set_orientation(Gtk.Orientation.VERTICAL)
+            s.add_css_class("giro")
+            s.connect("output", lambda w: (w.set_text(f"{int(w.get_value()):02d}"), True)[1])
+            return s
+
+        ahora = dt.datetime.now() + dt.timedelta(hours=1)
+        fila_hora = caja(False, 6)
+        fila_hora.set_halign(Gtk.Align.CENTER)
+        hh, mm = giro(23, ahora.hour), giro(59, 0)
+        fila_hora.append(hh)
+        fila_hora.append(etiqueta(":", "dos-puntos"))
+        fila_hora.append(mm)
+        tarjeta.append(fila_hora)
+
+        # días
+        fila_dias = caja(False, 6)
+        fila_dias.set_halign(Gtk.Align.CENTER)
+        dias = []
+        for i, letra in enumerate(DIAS_LETRA):
+            b = Gtk.ToggleButton(label=letra)
+            b.set_tooltip_text(DIAS[i].capitalize())
+            b.add_css_class("dia-btn")
+            fila_dias.append(b)
+            dias.append(b)
+        tarjeta.append(fila_dias)
+        nota = etiqueta("", "sub", x=0.5)
+        tarjeta.append(nota)
+
+        nombre = Gtk.Entry(placeholder_text="Nombre (opcional)")
+        tarjeta.append(nombre)
+        agregar = Gtk.Button(label="Agregar alarma")
+        agregar.add_css_class("primario")
+        tarjeta.append(agregar)
+
+        def explicar(*_):
+            sel = [i for i, b in enumerate(dias) if b.get_active()]
+            if sel:
+                nota.set_text("Se repite: " + repeticion({"dias": sel}).lower())
+            else:
+                a = nueva(int(hh.get_value()), int(mm.get_value()), [], "")
+                nota.set_text("Suena una vez, " + cuando(proxima(a)))
+        for b in dias:
+            b.connect("toggled", explicar)
+        hh.connect("value-changed", explicar)
+        mm.connect("value-changed", explicar)
+
+        def pintar():
+            while (c := lista.get_first_child()):
+                lista.remove(c)
+            alarmas = sorted(cargar(), key=lambda a: (a["hora"], a["id"]))
+            if not alarmas:
+                lista.append(etiqueta("No tienes alarmas. Elige la hora abajo y presiona Agregar alarma.", "vacio", x=0.5))
+                return
+            for a in alarmas:
+                fila = caja(False, 12, "fila")
+                if not a.get("activa", True):
+                    fila.add_css_class("apagada")
+                textos = caja(True, 0)
+                textos.set_hexpand(True)
+                textos.append(etiqueta(a["hora"], "hora-grande"))
+                sub = repeticion(a)
+                if a.get("etiqueta"):
+                    sub = f"{a['etiqueta']} · {sub}"
+                textos.append(etiqueta(sub, "sub"))
+                fila.append(textos)
+                sw = Gtk.Switch(active=a.get("activa", True), valign=Gtk.Align.CENTER)
+                sw.set_tooltip_text("Activar o desactivar")
+                sw.connect("state-set", lambda w, on, i=a["id"]: cambiar(i, on))
+                fila.append(sw)
+                quitar = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER)
+                quitar.set_tooltip_text("Borrar alarma")
+                quitar.add_css_class("quitar")
+                quitar.connect("clicked", lambda w, i=a["id"]: borrar(i))
+                fila.append(quitar)
+                lista.append(fila)
+
+        def cambiar(i, on):
+            alarmas = cargar()
+            for a in alarmas:
+                if a["id"] == i:
+                    a["activa"] = on
+                    if on and not a.get("dias") and not proxima(a):
+                        h, m = hora_de(a)   # alarma de una vez que ya pasó: se mueve a la siguiente
+                        a["fecha"] = nueva(h, m, [], "")["fecha"]
+            guardar(alarmas)
+            GLib.idle_add(lambda: pintar() and False)
+            return False
+
+        def borrar(i):
+            guardar([a for a in cargar() if a["id"] != i])
+            pintar()
+
+        def crear(*_):
+            sel = [i for i, b in enumerate(dias) if b.get_active()]
+            alarmas = cargar()
+            alarmas.append(nueva(int(hh.get_value()), int(mm.get_value()), sel, nombre.get_text()))
+            guardar(alarmas)
+            nombre.set_text("")
+            for b in dias:
+                b.set_active(False)
+            pintar()
+        agregar.connect("clicked", crear)
+        nombre.connect("activate", crear)
+
+        pintar()
+        explicar()
+
+    app = Gtk.Application(application_id=f"org.code4u.reloj.{modo}")
+    app.connect("activate", armar)
+    signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(app.quit))
+    try:
+        app.run([])
+    finally:
+        try:
+            if int(open(pidf).read()) == os.getpid():
+                os.remove(pidf)
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    modo = sys.argv[1] if len(sys.argv) > 1 else "alarmas"
+    if modo == "barra":
+        barra()
+    elif modo == "revisar":
+        revisar()
+    elif modo == "sonar":
+        sonar(sys.argv[2])
+    elif modo in ("calendario", "alarmas"):
+        ventana(modo)
+    else:
+        sys.exit(__doc__ or "uso: reloj calendario|alarmas|barra|revisar|sonar")

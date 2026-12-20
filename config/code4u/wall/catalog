@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# CODE4U · lista de fondos del Workshop de Wallpaper Engine, una línea por fondo:
+#   id <TAB> tipo (video|scene|web) <TAB> archivo <TAB> vista previa <TAB> título
+# Se saltan los que no se pueden reproducir (colecciones/presets sin archivo propio).
+import json, os, sys
+
+WS = os.path.expanduser("~/.local/share/Steam/steamapps/workshop/content/431960")
+
+rows = []
+try:
+    ids = os.listdir(WS)
+except FileNotFoundError:
+    sys.exit(0)
+
+for wid in ids:
+    d = os.path.join(WS, wid)
+    try:
+        with open(os.path.join(d, "project.json"), encoding="utf-8-sig") as f:
+            p = json.load(f)
+    except (OSError, ValueError):
+        continue
+    kind = str(p.get("type") or "").lower()
+    file = p.get("file")
+    if kind not in ("video", "scene", "web") or not file:
+        continue
+    # las escenas vienen empaquetadas en scene.pkg; los demás traen el archivo suelto
+    if not os.path.exists(os.path.join(d, file)) and not (kind == "scene" and os.path.exists(os.path.join(d, "scene.pkg"))):
+        continue
+    prev = p.get("preview") or ""
+    prev = os.path.join(d, prev) if prev and os.path.exists(os.path.join(d, prev)) else ""
+    title = " ".join(str(p.get("title") or wid).split())  # sin tabs ni saltos de línea
+    rows.append((wid, kind, os.path.join(d, file), prev, title))
+
+for r in sorted(rows, key=lambda r: r[4].casefold()):
+    print("\t".join(r))

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Avisos de batería (lo corre code4u-bateria.timer cada minuto):
+#   20 % aviso · 10 % aviso urgente · 5 % suspende para no perder lo abierto.
+# Solo cuando está descargando; al conectar el cargador se reinicia.
+cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1)
+st=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -1)
+[ -n "$cap" ] || exit 0
+F="${XDG_RUNTIME_DIR:-/tmp}/code4u-bateria"
+last=$(cat "$F" 2>/dev/null || echo 100)
+if [ "$st" != Discharging ]; then echo 100 > "$F"; exit 0; fi
+if [ "$cap" -le 5 ] && [ "$last" -gt 5 ]; then
+  echo 5 > "$F"
+  notify-send -a BATERÍA -u critical -i battery-empty "Batería al $cap %" "Suspendiendo en 30 s. Conecta el cargador para evitarlo."
+  sleep 30
+  [ "$(cat /sys/class/power_supply/BAT*/status | head -1)" = Discharging ] && systemctl suspend
+elif [ "$cap" -le 10 ] && [ "$last" -gt 10 ]; then
+  echo 10 > "$F"
+  notify-send -a BATERÍA -u critical -i battery-caution "Batería al $cap %" "Conecta el cargador. Al 5 % se suspende sola."
+elif [ "$cap" -le 20 ] && [ "$last" -gt 20 ]; then
+  echo 20 > "$F"
+  notify-send -a BATERÍA -i battery-low "Batería al $cap %" "Te queda poca batería."
+fi
