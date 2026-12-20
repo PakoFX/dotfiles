@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+# CODE4U · selector de fondos (SUPER + CTRL + W).
+#   1) ¿Qué pantalla? (cada monitor, "las dos"), sonido, vidrio, colores o buscar en Steam
+#   2) Cuadrícula con vista previa: el de CODE4U + los del Workshop de Wallpaper Engine
+# Guarda la elección en ~/.local/state/code4u/fondos/ y la aplica con wall/start.
+import json, os, subprocess, sys
+
+HOME = os.path.expanduser("~")
+HERE = os.path.dirname(os.path.realpath(__file__))
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u/fondos")
+GRID = os.path.join(HERE, "pick.rasi")
+LIST = os.path.join(HERE, "pick-menu.rasi")
+CODE4U_PREVIEW = os.path.join(HOME, ".config/hypr/wall/code4u.png")
+
+
+def read(name, default=""):
+    try:
+        with open(os.path.join(STATE, name)) as f:
+            return f.read().strip() or default
+    except OSError:
+        return default
+
+
+def write(name, value):
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, name), "w") as f:
+        f.write(value + "\n")
+
+
+def forget(name):
+    try:
+        os.remove(os.path.join(STATE, name))
+    except OSError:
+        pass
+
+
+def rofi(entries, prompt, theme, selected=0, icons=False):
+    """Muestra un menú y devuelve el índice elegido, o None si se canceló."""
+    cmd = ["rofi", "-dmenu", "-i", "-no-custom", "-p", prompt, "-theme", theme,
+           "-format", "i", "-selected-row", str(selected)]
+    if icons:
+        cmd.append("-show-icons")
+    out = subprocess.run(cmd, input="\n".join(entries) + "\n", capture_output=True, text=True).stdout.strip()
+    return int(out) if out.isdigit() else None
+
+
+def monitors():
+    """[(nombre, etiqueta)], la principal (externa) primero; los espejos no cuentan."""
+    try:
+        mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
+    except ValueError:
+        return []
+    out = []
+    for m in mons:
+        if m.get("disabled") or m.get("mirrorOf", "none") != "none":
+            continue
+        name = m["name"]
+        label = "LAPTOP" if name.startswith("eDP") else (m.get("model") or m.get("make") or name).upper()
+        out.append((name, label))
+    return sorted(out, key=lambda x: x[0].startswith("eDP"))
+
+
+def catalog():
+    rows = []
+    out = subprocess.run([os.path.join(HERE, "catalog")], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        wid, kind, _path, prev, title = line.split("\t")
+        rows.append((wid, kind, prev, title))
+    return rows
+
+
+def sound_menu():
+    vol = read("volumen", "50")
+    todas = read("sonido", "principal") == "todas"
+    levels = ["0", "25", "50", "75", "100"]
+    entries = [("󰝟  SILENCIO" if l == "0" else f"󰕾  {l}%") + ("   ●" if l == vol else "") for l in levels]
+    entries.append("󰍺  SUENAN: TODAS LAS PANTALLAS" if todas else "󰍹  SUENA: SOLO LA PRINCIPAL")
+    sel = levels.index(vol) if vol in levels else 2
+    ch = rofi(entries, "SONIDO", LIST, sel)
+    if ch is None:
+        return False
+    if ch < len(levels):
+        write("volumen", levels[ch])
+    else:
+        write("sonido", "principal" if todas else "todas")
+    return True
+
+
+def vidrio_state():
+    out = subprocess.run([os.path.join(HERE, "vidrio")], capture_output=True, text=True).stdout
+    # "opacidad 42%  ·  desenfoque no"
+    try:
+        op = out.split("opacidad", 1)[1].split("%", 1)[0].strip()
+    except IndexError:
+        op = "42"
+    return {"opacidad": op, "blur": "on" if "desenfoque sí" in out else "off"}
+
+
+def vidrio_menu():
+    """Opacidad de las ventanas sobre el fondo y desenfoque. Se aplica al momento."""
+    glass = vidrio_state()
+    levels = ["25", "42", "55", "70", "85", "100"]
+    names = {"42": "  (CODE4U)", "100": "  (sólido)"}
+    entries = [f"󰂵  {l}%{names.get(l, '')}" + ("   ●" if l == glass["opacidad"] else "") for l in levels]
+    entries.append("󰂶  DESENFOQUE: SÍ  (cambiar a no)" if glass["blur"] == "on"
+                   else "󰂶  DESENFOQUE: NO  (cambiar a sí)")
+    sel = levels.index(glass["opacidad"]) if glass["opacidad"] in levels else 1
+    ch = rofi(entries, "VIDRIO", LIST, sel)
+    if ch is None:
+        return
+    vidrio = os.path.join(HERE, "vidrio")
+    if ch < len(levels):
+        subprocess.run([vidrio, levels[ch]])
+    else:
+        subprocess.run([vidrio, "blur", "off" if glass["blur"] == "on" else "on"])
+
+
+def main():
+    if subprocess.run(["pkill", "-x", "rofi"]).returncode == 0:
+        return   # si ya estaba abierto, el atajo lo cierra
+
+    rows = catalog()
+    titles = {"code4u": "CODE4U"} | {r[0]: r[3] for r in rows}
+    mons = monitors()
+    default = read("default", "code4u")
+
+    # 1) ¿Para qué pantalla?
+    targets, entries = [], []
+    for name, label in mons:
+        cur = read(name, default)
+        targets.append(name)
+        entries.append(f"{'󰌢' if name.startswith('eDP') else '󰍹'}  {label}  ·  {titles.get(cur, 'CODE4U')}")
+    if len(mons) > 1:
+        targets.append("*")
+        entries.append("󰍺  LAS DOS  ·  mismo fondo")
+    vol = read("volumen", "50")
+    targets.append("sonido")
+    entries.append(f"󰕾  SONIDO  ·  {'apagado' if vol == '0' else vol + '%'}")
+    glass = vidrio_state()
+    targets.append("vidrio")
+    entries.append(f"󰂵  VIDRIO  ·  opacidad {glass['opacidad']}%  ·  "
+                   f"{'con' if glass['blur'] == 'on' else 'sin'} desenfoque")
+    colores = os.path.join(os.path.dirname(STATE), "colores")
+    colores_on = os.path.exists(colores) and open(colores).read().strip() == "on"
+    targets.append("colores")
+    entries.append(f"󰏘  COLORES SEGÚN EL FONDO  ·  {'sí' if colores_on else 'no (tema CODE4U)'}")
+    targets.append("steam")
+    entries.append("󰓓  BUSCAR MÁS EN STEAM")
+
+    ch = rofi(entries, "FONDO", LIST)
+    if ch is None:
+        return
+    target = targets[ch]
+    if target == "steam":
+        # Abre el Workshop de Wallpaper Engine en tu Steam. Lo que suscribas ahí se
+        # descarga solo y aparece en este selector la próxima vez que lo abras.
+        subprocess.Popen(["steam", "steam://url/SteamWorkshopPage/431960"], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(["notify-send", "-a", "CODE4U", "Workshop de Wallpaper Engine",
+                          "Suscríbete a los fondos que quieras: aparecerán en SUPER + CTRL + W al terminar de bajar."])
+        return
+    if target == "vidrio":
+        vidrio_menu()
+        return
+    if target == "colores":
+        subprocess.run([os.path.join(HERE, "theme"), "off" if colores_on else "on"])
+        return
+    if target == "sonido":
+        if sound_menu():
+            os.execv(os.path.join(HERE, "start"), ["start"])
+        return
+
+    # 2) Cuadrícula de fondos
+    cur = default if target == "*" else read(target, default)
+    ids = ["code4u"] + [r[0] for r in rows]
+    entries = [f"CODE4U · por defecto\0icon\x1f{CODE4U_PREVIEW}"]
+    entries += [f"{title}  ·  {kind}\0icon\x1f{prev}" for _wid, kind, prev, title in rows]
+    label = "LAS DOS" if target == "*" else dict(mons).get(target, target)
+    ch = rofi(entries, f"FONDO · {label}", GRID, ids.index(cur) if cur in ids else 0, icons=True)
+    if ch is None:
+        return
+
+    if target == "*":
+        write("default", ids[ch])
+        for name, _ in mons:
+            forget(name)
+    else:
+        write(target, ids[ch])
+    os.execv(os.path.join(HERE, "start"), ["start"])
+
+
+if __name__ == "__main__":
+    main()

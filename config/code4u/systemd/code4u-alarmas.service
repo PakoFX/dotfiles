@@ -1,0 +1,6 @@
+[Unit]
+Description=Alarmas de la barra (revisa si alguna toca)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/code4u/reloj/reloj revisar

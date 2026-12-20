@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Luz nocturna (hyprsunset). Sola se pone cálida de 20:00 a 7:00 (~/.config/hypr/hyprsunset.conf).
+#   luz           → alterna a mano: cálida ↔ normal (hasta el siguiente cambio de horario)
+pgrep -x hyprsunset >/dev/null || { hyprsunset >/dev/null 2>&1 & sleep 0.5; }
+F="${XDG_RUNTIME_DIR:-/tmp}/code4u-luz"
+h=$(date +%-H)
+if [ -f "$F" ]; then ahora=$(cat "$F"); elif [ "$h" -ge 20 ] || [ "$h" -lt 7 ]; then ahora=on; else ahora=off; fi
+if [ "$ahora" = on ]; then
+  hyprctl hyprsunset identity >/dev/null; echo off > "$F"
+  notify-send -a "LUZ NOCTURNA" -t 1500 "Luz nocturna apagada"
+else
+  hyprctl hyprsunset temperature 4200 >/dev/null; echo on > "$F"
+  notify-send -a "LUZ NOCTURNA" -t 1500 "Luz nocturna encendida"
+fi

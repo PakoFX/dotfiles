@@ -1,13 +1,182 @@
-#!/usr/bin/env bash
-# CODE4U · fondo: animado con mpvpaper si está instalado, si no el PNG estático con hyprpaper.
-#   start          → arranca el que toque
-#   start static   → fuerza el estático (ahorra batería)
-VID="$HOME/.config/hypr/wall/code4u-loop.mp4"
+#!/usr/bin/env python3
+# CODE4U · fondo de pantalla, uno por monitor. Lo que elegiste con el selector (SUPER + CTRL + W).
+#   start          → pone los fondos elegidos (el de CODE4U donde no hay elección)
+#   start static   → fuerza el PNG estático en todas (ahorra batería)
+#
+# Elecciones en ~/.local/state/code4u/fondos/:
+#   <MONITOR>   id del fondo de esa pantalla (p. ej. HDMI-A-1)
+#   default     fondo de las pantallas sin elección propia ("code4u" = el de CODE4U)
+#   volumen     0–100 (0 = sin sonido)
+#   sonido      "principal" (solo suena la pantalla principal) o "todas"
+#
+# Cómo se reproduce cada tipo:
+#   code4u / video del Workshop → mpvpaper, un proceso por pantalla (con sonido si toca)
+#   escena del Workshop         → linux-wallpaperengine, un solo proceso para todas
+#   web del Workshop            → wall/web (WebKitGTK), un solo proceso para todas
+#                                 (linux-wallpaperengine truena con los web en algunos equipos)
+import json, os, subprocess, sys, time
 
-pkill -x mpvpaper 2>/dev/null
-if [ "${1:-}" != static ] && command -v mpvpaper >/dev/null && [ -f "$VID" ]; then
-    setsid mpvpaper -p -o "no-audio loop hwdec=vaapi panscan=1.0 vo=gpu profile=fast" '*' "$VID" >/dev/null 2>&1 &
-    sleep 1.5; pkill -x hyprpaper 2>/dev/null
-else
-    pgrep -x hyprpaper >/dev/null || setsid hyprpaper >/dev/null 2>&1 &
-fi
+HOME = os.path.expanduser("~")
+HERE = os.path.dirname(os.path.realpath(__file__))
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u/fondos")
+OLD_STATE = os.path.join(os.path.dirname(STATE), "wall")   # versión anterior: un solo fondo para todo
+VID = os.path.join(HOME, ".config/hypr/wall/code4u-loop.mp4")
+ASSETS = os.path.join(HOME, ".local/share/Steam/steamapps/common/wallpaper_engine/assets")
+LWE_PATTERN = r"^\./linux-wallpaperengine|/opt/linux-wallpaperengine/linux-wallpaperengine"
+WEB_PATTERN = r"code4u/wall/web( |$)"
+MPV_OPTS = "loop hwdec=vaapi panscan=1.0 vo=gpu profile=fast"
+
+
+def read(name, default=""):
+    try:
+        with open(os.path.join(STATE, name)) as f:
+            return f.read().strip() or default
+    except OSError:
+        return default
+
+
+def write(name, value):
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, name), "w") as f:
+        f.write(value + "\n")
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout
+
+
+def spawn(*cmd):
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def running(*pgrep_args):
+    return subprocess.run(["pgrep", *pgrep_args], capture_output=True).returncode == 0
+
+
+def monitors():
+    """Pantallas activas que no son espejo, la principal (externa) primero."""
+    try:
+        mons = json.loads(run("hyprctl", "monitors", "-j"))
+    except ValueError:
+        return []
+    names = [m["name"] for m in mons if not m.get("disabled") and m.get("mirrorOf", "none") == "none"]
+    return sorted(names, key=lambda n: n.startswith("eDP"))
+
+
+def catalog():
+    out = {}
+    for line in run(os.path.join(HERE, "catalog")).splitlines():
+        wid, kind, path, _prev, title = line.split("\t")
+        out[wid] = (kind, path, title)
+    return out
+
+
+def static():
+    if not running("-x", "hyprpaper"):
+        spawn("hyprpaper")
+
+
+def main():
+    # Pasar la elección vieja (un solo fondo para todo) al formato nuevo
+    if os.path.isfile(OLD_STATE) and not os.path.exists(os.path.join(STATE, "default")):
+        with open(OLD_STATE) as f:
+            write("default", f.read().strip() or "code4u")
+
+    subprocess.run(["pkill", "-x", "mpvpaper"])
+    subprocess.run(["pkill", "-f", LWE_PATTERN])
+    subprocess.run(["pkill", "-f", WEB_PATTERN])
+    if len(sys.argv) > 1 and sys.argv[1] == "static":
+        static()
+        return
+
+    try:
+        vol = max(0, min(100, int(read("volumen", "50"))))
+    except ValueError:
+        vol = 50
+    audio_all = read("sonido", "principal") == "todas"
+    cat = catalog()
+    default = read("default", "code4u")
+
+    videos, scenes, webs = {}, {}, {}   # pantalla → video / id de escena / index.html
+    for mon in monitors():
+        wid = read(mon, default)
+        kind, path, _ = cat.get(wid, ("", "", ""))
+        if kind == "scene":
+            scenes[mon] = wid
+        elif kind == "video":
+            videos[mon] = path
+        elif kind == "web":
+            webs[mon] = path
+        else:                    # "code4u", o un fondo que ya no existe
+            videos[mon] = VID
+
+    # Escenas: un solo linux-wallpaperengine para todas las pantallas con escena.
+    # Su sonido se apaga solo cuando otra app reproduce audio.
+    if scenes:
+        args = ["linux-wallpaperengine"]
+        args += ["--volume", str(vol)] if vol > 0 else ["--silent"]
+        if os.path.isdir(ASSETS):
+            args += ["--assets-dir", ASSETS]
+        for mon, wid in scenes.items():
+            args += ["--screen-root", mon, "--bg", wid, "--scaling", "fill"]
+        spawn(*args)
+
+    # Web: un solo reproductor para todas las pantallas con fondo web
+    principal = (monitors() or [""])[0]
+    if webs:
+        args = [os.path.join(HERE, "web"), "--volume", str(vol)]
+        sound = [m for m in webs if audio_all or m == principal]
+        if not sound:
+            args[2] = "0"
+        for m in sound:
+            args += ["--sound", m]
+        args += [f"{m}={p}" for m, p in webs.items()]
+        spawn(*args)
+
+    # Videos: un mpvpaper por pantalla. Suena solo la principal (o todas, si así se
+    # eligió); si dos pantallas tienen el mismo video, suena una sola vez.
+    sounding = set()
+    for mon, path in videos.items():
+        audio = vol > 0 and (audio_all or mon == principal) and path not in sounding
+        if audio:
+            sounding.add(path)
+        opts = MPV_OPTS + (f" volume={vol}" if audio else " no-audio")
+        if os.path.isfile(path):
+            spawn("mpvpaper", "-p", "-o", opts, mon, path)
+
+    # Si las escenas no arrancan, esas pantallas vuelven al fondo de CODE4U
+    if scenes:
+        time.sleep(4)
+        if not running("-f", r"^\./linux-wallpaperengine"):
+            names = ", ".join(sorted({cat[w][2] for w in scenes.values()}))
+            spawn("notify-send", "-a", "CODE4U", "Fondo no compatible",
+                  f"«{names}» no funciona en Linux; vuelvo al fondo de CODE4U.")
+            for mon in scenes:
+                write(mon, "code4u")
+                spawn("mpvpaper", "-p", "-o", MPV_OPTS + " no-audio", mon, VID)
+
+    if webs:
+        time.sleep(0 if scenes else 4)
+        if not running("-f", WEB_PATTERN):
+            names = ", ".join(sorted({cat[w][2] for w in (read(m, default) for m in webs) if w in cat}))
+            spawn("notify-send", "-a", "CODE4U", "Fondo no compatible",
+                  f"«{names}» no se pudo mostrar; vuelvo al fondo de CODE4U.")
+            for mon in webs:
+                write(mon, "code4u")
+                spawn("mpvpaper", "-p", "-o", MPV_OPTS + " no-audio", mon, VID)
+
+    if running("-x", "mpvpaper") or running("-f", r"^\./linux-wallpaperengine") or running("-f", WEB_PATTERN):
+        time.sleep(1.5)
+        subprocess.run(["pkill", "-x", "hyprpaper"])
+    else:
+        static()                 # nada animado corriendo: al menos el PNG
+
+    # Colores del sistema según el fondo de la pantalla principal
+    theme = os.path.join(HERE, "theme")
+    if os.access(theme, os.X_OK):
+        spawn(theme)
+
+
+if __name__ == "__main__":
+    main()

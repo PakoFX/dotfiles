@@ -57,7 +57,8 @@
     "exec": "~/.config/waybar/scripts/dep.sh",
     "return-type": "json",
     "interval": 10,
-    "on-click": "gnome-calendar || true"
+    "on-click": "~/.config/code4u/reloj/reloj calendario",
+    "on-click-right": "~/.config/code4u/reloj/reloj alarmas"
   },
 
   "network": {

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Grabar pantalla (wf-recorder). Mismo atajo para empezar y para detener.
+#   grabar          → eliges un área (Esc = pantalla completa) y graba con el audio de la compu
+#   grabar mic      → igual, pero con el micrófono
+# Guarda en ~/Vídeos/Grabaciones.
+set -u
+if pgrep -x wf-recorder >/dev/null; then
+  pkill -INT -x wf-recorder
+  exit 0
+fi
+DIR="$(xdg-user-dir VIDEOS)/Grabaciones"; mkdir -p "$DIR"
+FILE="$DIR/Grabacion_$(date +%F_%H%M%S).mp4"
+GEO=$(slurp 2>/dev/null) || GEO=""
+if [ "${1:-}" = mic ]; then AUD="$(pactl get-default-source)"; else AUD="$(pactl get-default-sink).monitor"; fi
+ARGS=(-f "$FILE" --audio="$AUD")
+[ -n "$GEO" ] && ARGS+=(-g "$GEO") || ARGS+=(-o "$(hyprctl monitors -j | python3 -c 'import json,sys;print(next(m["name"] for m in json.load(sys.stdin) if m["focused"]))')")
+notify-send -a GRABACIÓN -i media-record -t 2500 "Grabando" "Vuelve a presionar SUPER + SHIFT + G para detener"
+sleep 0.6   # que se quite el aviso antes de empezar
+wf-recorder "${ARGS[@]}" >/dev/null 2>&1
+[ -s "$FILE" ] || { notify-send -a GRABACIÓN -u critical "No se pudo grabar" "Revisa que wf-recorder funcione: wf-recorder -f prueba.mp4"; exit 1; }
+DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$FILE" 2>/dev/null | cut -d. -f1)
+ACT=$(notify-send -a GRABACIÓN -i video-x-generic -A abrir="Ver" -A carpeta="Carpeta" -A borrar="Borrar" \
+      "Grabación guardada · ${DUR:-?} s" "$(basename "$FILE")")
+case "$ACT" in
+  abrir)   xdg-open "$FILE" ;;
+  carpeta) xdg-open "$DIR" ;;
+  borrar)  rm -f "$FILE" ;;
+esac

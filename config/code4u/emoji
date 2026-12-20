@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Selector de emojis (rofimoji): el emoji elegido se copia; pégalo con Ctrl+V.
+rofimoji --action copy --selector rofi --skin-tone neutral --prompt "emoji" && \
+  notify-send -a EMOJI -t 2000 "Emoji copiado" "Pégalo con Ctrl+V"

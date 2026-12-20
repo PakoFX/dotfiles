@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Selector de color: clic en cualquier parte de la pantalla → copia el código HEX.
+C=$(hyprpicker -a -f hex 2>/dev/null) || exit 0
+[ -n "$C" ] && notify-send -a COLOR -t 3000 "Color copiado · $C" "Pégalo con Ctrl+V"

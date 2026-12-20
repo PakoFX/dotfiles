@@ -52,6 +52,17 @@ for d in "$DOTS"/config/*; do
   esac
 done
 link "$DOTS/home/.zshrc" "$HOME/.zshrc"
+for f in "$DOTS"/home/.local/share/applications/*.desktop; do   # lanzadores (Fondos de pantalla)
+  link "$f" "$HOME/.local/share/applications/$(basename "$f")"
+done
+
+say "Alarmas y aviso de batería (timers de systemd del usuario)"
+for u in "$DOTS"/config/code4u/systemd/*; do
+  link "$u" "$HOME/.config/systemd/user/$(basename "$u")"
+done
+systemctl --user daemon-reload 2>/dev/null && \
+  systemctl --user enable --now code4u-alarmas.timer code4u-bateria.timer 2>/dev/null || \
+  echo "   (sin sesión de systemd: los timers se activan al volver a correr ./install.sh dentro de Hyprland)"
 
 say "Fuentes (Anton, Courier Prime, Martian Mono)"
 mkdir -p "$HOME/.local/share/fonts/code4u"
