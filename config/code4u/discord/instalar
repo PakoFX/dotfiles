@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Conecta Discord (Vesktop) con la inactividad de toda la compu. Con Vesktop CERRADO:
+#   instalar        → lo activa        instalar quitar → vuelve a como venía
+set -euo pipefail
+V="${XDG_CONFIG_HOME:-$HOME/.config}/vesktop"; D="$V/code4u-vencord"; AQUI="$(dirname "$(realpath "$0")")"
+if [ -z "${CODE4U_PRUEBA:-}" ] && pgrep -f '^/opt/vesktop/vesktop' >/dev/null; then echo "Cierra Discord primero (bandeja → Quit)."; exit 1; fi
+if [ "${1:-}" != quitar ]; then
+  [ -f "$V/sessionData/vencordFiles/vencordDesktopMain.js" ] || { echo "Abre Vesktop una vez antes."; exit 1; }
+  mkdir -p "$D"; cp "$AQUI/vencordDesktopMain.js" "$D/"
+  for f in vencordDesktopPreload.js vencordDesktopRenderer.js vencordDesktopRenderer.css; do ln -sfn "../sessionData/vencordFiles/$f" "$D/$f"; done
+fi
+[ -f "$V/state.json.antes-inactivo" ] || cp -p "$V/state.json" "$V/state.json.antes-inactivo"
+python3 - "$V/state.json" "$D" "${1:-}" <<'P'
+import json, os, sys
+f, d, que = sys.argv[1:]
+s = json.load(open(f))
+if que == "quitar": s.pop("vencordDir", None)
+else: s["vencordDir"] = d
+json.dump(s, open(f + ".tmp", "w"), indent=4); os.replace(f + ".tmp", f)
+# el plugin que deja cambiar el tiempo de inactivo
+f = os.path.realpath(os.path.join(os.path.dirname(f), "settings/settings.json"))
+s = json.load(open(f)) if os.path.exists(f) else {}
+s.setdefault("plugins", {})["CustomIdle"] = {"enabled": que != "quitar", "idleTimeout": 0, "remainInIdle": False}
+os.makedirs(os.path.dirname(f), exist_ok=True)
+json.dump(s, open(f + ".tmp", "w"), indent=4, ensure_ascii=False); os.replace(f + ".tmp", f)
+P
+[ "${1:-}" = quitar ] && rm -rf "$D"
+echo listo
