@@ -79,7 +79,11 @@ cd ~/.config/code4u/wall
 uv run --with numpy --with pillow python render.py ~/.config/hypr/wall/code4u-loop.mp4
 ~/.config/code4u/wall/start          # recarga el fondo
 ~/.config/code4u/wall/start static   # fondo fijo (ahorra batería)
+~/.config/code4u/wall/pausa          # pausa / reanuda la animación a mano
 ```
+
+El fondo se pausa solo en cada pantalla donde haya una ventana sin transparencia (navegador,
+juego…) y vuelve a moverse al cerrarla o cambiar de escritorio (`wall/pausa vigilar`, en el autostart).
 
 Con `intel-media-driver` (VA-API) consume ~6 % de un núcleo.
 
