@@ -1,0 +1,656 @@
+#!/usr/bin/env python3
+# Panel CEL de la barra: tu teléfono Android en la laptop, todo en un solo lugar.
+#   cel            → abre/cierra el panel: batería, vincular, ver pantalla, enviar archivo, hacer sonar, música
+#   cel servicio   → se queda cargado en segundo plano (lo arranca Hyprland) para que el panel abra al instante
+#   cel barra      → JSON para el módulo custom/cel de waybar
+#   cel pantalla   → ver y manejar la pantalla del cel (scrcpy; por cable la primera vez, luego por Wi-Fi)
+#   cel enviar <archivos…> → manda archivos al cel (clic derecho → «Enviar al cel» en Nemo)
+# Por debajo usa dos programas: KDE Connect (notificaciones, archivos, batería, música; por Wi-Fi) y
+# scrcpy (la pantalla; por ADB). Colores en cel.css (plantilla en ~/dotfiles/.plantillas-tema).
+import json, os, re, signal, subprocess, sys, threading, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+PIDF = os.path.join(RUN, "code4u-cel-servicio.pid")
+LOCK = os.path.join(RUN, "code4u-cel-servicio.lock")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "code4u")
+IP_ADB = os.path.join(STATE, "cel-adb")   # IP del cel para ver la pantalla por Wi-Fi
+KDC = "org.kde.kdeconnect"
+
+
+# ---------------------------------------------------------------- KDE Connect (D-Bus de sesión)
+def _bus():
+    import gi
+    from gi.repository import Gio
+    return Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+
+def _llamar(ruta, interfaz, metodo, args=None, tipo=None, espera=3000):
+    from gi.repository import Gio, GLib
+    try:
+        r = _bus().call_sync(KDC, ruta, interfaz, metodo, args, GLib.VariantType(tipo) if tipo else None,
+                             Gio.DBusCallFlags.NONE, espera, None)
+        return r.unpack() if r else ()
+    except GLib.Error:
+        return None
+
+
+def _prop(ruta, interfaz, nombre):
+    from gi.repository import GLib
+    r = _llamar(ruta, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (interfaz, nombre)), "(v)")
+    return r[0] if r else None
+
+
+def kdc_vivo():
+    from gi.repository import Gio, GLib
+    try:
+        r = _bus().call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                             "NameHasOwner", GLib.Variant("(s)", (KDC,)), GLib.VariantType("(b)"),
+                             Gio.DBusCallFlags.NONE, 1000, None)
+        return r.unpack()[0]
+    except GLib.Error:
+        return False
+
+
+def dispositivos():
+    """Teléfonos que conoce KDE Connect: [{id, nombre, vinculado, alcance, bateria, cargando, pidio}]."""
+    from gi.repository import GLib
+    ids = _llamar("/modules/kdeconnect", "org.kde.kdeconnect.daemon", "devices",
+                  GLib.Variant("(bb)", (False, False)), "(as)")
+    out = []
+    for i in (ids[0] if ids else []):
+        ruta = f"/modules/kdeconnect/devices/{i}"
+        d = {"id": i, "nombre": _prop(ruta, "org.kde.kdeconnect.device", "name") or "Teléfono",
+             "vinculado": bool(_prop(ruta, "org.kde.kdeconnect.device", "isPaired")),
+             "alcance": bool(_prop(ruta, "org.kde.kdeconnect.device", "isReachable")),
+             "pidio": bool(_prop(ruta, "org.kde.kdeconnect.device", "isPairRequestedByPeer")),
+             "bateria": None, "cargando": False}
+        if d["vinculado"] and d["alcance"]:
+            c = _prop(ruta + "/battery", "org.kde.kdeconnect.device.battery", "charge")
+            d["bateria"] = c if isinstance(c, int) and c >= 0 else None
+            d["cargando"] = bool(_prop(ruta + "/battery", "org.kde.kdeconnect.device.battery", "isCharging"))
+        out.append(d)
+    out.sort(key=lambda d: (not d["vinculado"], not d["alcance"], d["nombre"].lower()))
+    return out
+
+
+def cli(*args, timeout=15):
+    try:
+        r = subprocess.run(["kdeconnect-cli", *args], capture_output=True, text=True, timeout=timeout)
+        return r.returncode == 0, (r.stderr or r.stdout).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+
+
+def principal():
+    """El teléfono vinculado (el que está al alcance primero)."""
+    v = [d for d in dispositivos() if d["vinculado"]]
+    return v[0] if v else None
+
+
+def estado():
+    if not kdc_vivo():
+        try:
+            subprocess.Popen(["kdeconnectd"], start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return {"vivo": False, "devs": [], "musica": None}
+        for _ in range(30):
+            time.sleep(0.1)
+            if kdc_vivo():
+                break
+    devs = dispositivos() if kdc_vivo() else []
+    vinc = [d for d in devs if d["vinculado"]]
+    return {"vivo": kdc_vivo(), "devs": devs, "musica": musica(vinc[0] if vinc else None)}
+
+
+# ---------------------------------------------------------------- música del cel (plugin mprisremote)
+MPRIS = "org.kde.kdeconnect.device.mprisremote"
+
+
+def musica(d):
+    """Lo que suena en el cel: {titulo, artista, sonando} o None."""
+    if not (d and d["vinculado"] and d["alcance"]):
+        return None
+    ruta = f"/modules/kdeconnect/devices/{d['id']}/mprisremote"
+    _llamar(ruta, MPRIS, "requestPlayerList")
+    titulo, artista = _prop(ruta, MPRIS, "title") or "", _prop(ruta, MPRIS, "artist") or ""
+    if not (titulo or artista):
+        return None
+    return {"ruta": ruta, "titulo": titulo, "artista": artista, "sonando": bool(_prop(ruta, MPRIS, "isPlaying"))}
+
+
+def musica_accion(ruta, accion):
+    from gi.repository import GLib
+    ok = _llamar(ruta, MPRIS, "sendAction", GLib.Variant("(s)", (accion,))) is not None
+    time.sleep(0.4)   # que el cel avise del cambio antes de volver a leer
+    return ok, "" if ok else "El cel no respondió."
+
+
+# ---------------------------------------------------------------- pantalla (scrcpy + adb)
+def adb(*args, timeout=10):
+    try:
+        r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+
+
+def adb_aparatos():
+    """[(serial, estado)] de `adb devices`: estado = device | unauthorized | offline."""
+    _, out, _ = adb("devices")
+    return [tuple(l.split()[:2]) for l in out.splitlines()[1:] if len(l.split()) >= 2]
+
+
+def notificar(titulo, texto):
+    subprocess.run(["notify-send", "-a", "Teléfono", "-i", "phone", titulo, texto], capture_output=True)
+
+
+def pantalla():
+    """Abre scrcpy. Por cable: además deja listo el Wi-Fi para la próxima. Sin cable: usa la IP guardada
+    y comprueba que del otro lado esté el mismo cel (por si el router le dio esa IP a otro aparato)."""
+    aps = adb_aparatos()
+    listos = [s for s, e in aps if e == "device"]
+    if not listos and any(e == "unauthorized" for _, e in aps):
+        notificar("Acepta en el cel", "Sale un aviso «¿Permitir depuración USB?»: marca «Permitir siempre» y acepta. "
+                  "Luego vuelve a presionar Ver pantalla.")
+        return
+    rc, usb, _ = adb("-d", "get-serialno", timeout=5)   # -d = solo por cable (los seriales de Wi-Fi no sirven para saberlo)
+    serial = None
+    if rc == 0 and usb and usb != "unknown":
+        serial = usb
+        # deja el cel escuchando por Wi-Fi (puerto 5555) y guarda su IP y su número de serie para usarlo sin cable
+        _, ip_txt, _ = adb("-s", serial, "shell", "ip -f inet addr show wlan0")
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", ip_txt)
+        _, sn, _ = adb("-s", serial, "shell", "getprop ro.serialno")
+        ya = adb("-s", serial, "shell", "getprop service.adb.tcp.port")[1] == "5555"
+        if m and sn and (ya or adb("-s", serial, "tcpip", "5555")[0] == 0):
+            os.makedirs(STATE, exist_ok=True)
+            open(IP_ADB, "w").write(f"{m.group(1)}\n{sn}\n")
+            if not ya:
+                # adbd se reinicia al cambiar a Wi-Fi: esperar a que el cel vuelva a responder por cable
+                time.sleep(1)
+                adb("-s", serial, "wait-for-device", timeout=10)
+                time.sleep(1)
+    elif len(listos) == 1:
+        serial = listos[0]
+    elif len(listos) > 1:
+        notificar("Hay varios aparatos conectados", "Desconecta los que no sean tu cel y vuelve a intentar.")
+        return
+    else:
+        try:
+            ip, sn = (open(IP_ADB).read().split() + ["", ""])[:2]
+        except OSError:
+            ip, sn = "", ""
+        if ip and sn:
+            _, out, _ = adb("connect", f"{ip}:5555", timeout=8)
+            if "connected" in out and "cannot" not in out:
+                cand = f"{ip}:5555"
+                if adb("-s", cand, "shell", "getprop ro.serialno")[1] == sn:
+                    serial = cand
+                else:
+                    adb("disconnect", cand)
+        if not serial:
+            notificar("Conecta el cel con cable",
+                      "Para ver la pantalla, conecta el cel por USB con la «Depuración USB» activada "
+                      "(Ajustes → Acerca del teléfono → toca 7 veces «Número de compilación» (en Xiaomi: «Versión de HyperOS/MIUI»); luego Sistema → "
+                      "Opciones de desarrollador → Depuración USB). Después ya funciona sin cable mientras no "
+                      "reinicies el cel.")
+            return
+    # si scrcpy se cierra solo en los primeros segundos (el cel todavía no estaba listo), se intenta otra vez
+    error = ""
+    for intento in range(2):
+        log = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "code4u-scrcpy.log"), "w+")
+        p = subprocess.Popen(["scrcpy", "-s", serial, "--window-title", "Mi teléfono", "--stay-awake",
+                              "--turn-screen-off", "--power-off-on-close"],
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        try:
+            p.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            return   # sigue abierta: todo bien
+        log.seek(0)
+        lineas = [l.strip() for l in log.read().splitlines() if "ERROR" in l]
+        error = lineas[-1] if lineas else ""
+        time.sleep(2)
+    notificar("No se pudo abrir la pantalla del cel",
+              (error + "\n" if error else "") + "Desbloquea el cel, desconecta y conecta el cable, y vuelve a intentar.")
+
+
+# ---------------------------------------------------------------- enviar
+def enviar(archivos, id_cel=None):
+    archivos = [os.path.abspath(a) for a in archivos if os.path.isfile(a)]
+    if not archivos:
+        notificar("No hay archivos para enviar", "Elige uno o más archivos (las carpetas no se pueden mandar).")
+        return
+    d = None
+    if kdc_vivo():
+        d = next((x for x in dispositivos() if x["id"] == id_cel and x["vinculado"]), None) if id_cel else principal()
+    if not d:
+        notificar("No hay cel vinculado", "Vincula tu cel desde el panel CEL de la barra.")
+        return
+    if not d["alcance"]:
+        notificar(f"{d['nombre']} no está conectado", "Revisa que el cel esté en la misma red Wi-Fi y con la app "
+                  "KDE Connect abierta.")
+        return
+    malos = [a for a in archivos if not cli("-d", d["id"], "--share", a, timeout=30)[0]]
+    cuantos = f"{len(archivos)} archivos" if len(archivos) > 1 else f"«{os.path.basename(archivos[0])}»"
+    if malos:
+        notificar("No se pudo enviar", f"Fallaron {len(malos)} de {len(archivos)}.")
+    else:
+        notificar(f"Enviando a {d['nombre']}", f"{cuantos}. Lo encuentras en la carpeta Download del cel.")
+
+
+def elegir_y_enviar(id_cel=None):
+    r = subprocess.run(["zenity", "--file-selection", "--multiple", "--separator=\n",
+                        "--title=Enviar al cel"], capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        enviar(r.stdout.strip().split("\n"), id_cel)
+
+
+# ---------------------------------------------------------------- barra
+def barra():
+    if not kdc_vivo():
+        print(json.dumps({"text": "—", "tooltip": "KDE Connect no está corriendo\nClic: abrir el panel",
+                          "class": "apagado"}), flush=True)
+        return
+    d = principal()
+    if not d:
+        print(json.dumps({"text": "—", "tooltip": "Sin cel vinculado\nClic: vincular", "class": "sin"},
+                         ensure_ascii=False), flush=True)
+        return
+    if not d["alcance"]:
+        print(json.dumps({"text": "OFF", "tooltip": f"{d['nombre']}: sin conexión\nClic: abrir el panel",
+                          "class": "lejos"}, ensure_ascii=False), flush=True)
+        return
+    b = d["bateria"]
+    texto = f"{b}%" if b is not None else "ON"   # cargando: el número va en verde (estilo de waybar)
+    tip = f"{d['nombre']}" + (f" · batería {b} %" + (" (cargando)" if d["cargando"] else "") if b is not None else "")
+    cls = "cargando" if d["cargando"] else ("bajo" if b is not None and b <= 15 else "conectado")
+    print(json.dumps({"text": texto, "tooltip": tip + "\nClic: abrir el panel", "class": cls}, ensure_ascii=False),
+          flush=True)
+
+
+def avisar_barra():
+    subprocess.run(["pkill", "-RTMIN+12", "-x", "waybar"], capture_output=True)
+
+
+# ---------------------------------------------------------------- servicio
+def pid_servicio():
+    """PID del servicio si de verdad es este script en modo servicio (no otro proceso que reusó el PID)."""
+    try:
+        pid = int(open(PIDF).read())
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().split(b"\0")
+    except (OSError, ValueError):
+        return None
+    yo = os.path.realpath(__file__)
+    if b"servicio" in args and any(os.path.realpath(a.decode(errors="ignore")) == yo for a in args if a):
+        return pid
+    return None
+
+
+def pedir():
+    pid = pid_servicio()
+    if pid:
+        try:
+            os.kill(pid, signal.SIGUSR1)
+            return
+        except OSError:
+            pass
+    subprocess.Popen([os.path.realpath(__file__), "servicio", "abrir"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def lanzar(*args):
+    """Corre `cel <args>` aparte, sin el LD_PRELOAD de gtk4-layer-shell (zenity y scrcpy no lo quieren)."""
+    env = dict(os.environ)
+    pre = " ".join(x for x in env.get("LD_PRELOAD", "").split() if "gtk4-layer-shell" not in x)
+    if pre:
+        env["LD_PRELOAD"] = pre
+    else:
+        env.pop("LD_PRELOAD", None)
+    p = subprocess.Popen([os.path.realpath(__file__), *args], env=env, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    threading.Thread(target=p.wait, daemon=True).start()   # sin procesos zombi
+
+
+def servicio(abrir=False):
+    # gtk4-layer-shell tiene que cargarse antes que libwayland: se vuelve a lanzar con LD_PRELOAD
+    lib = "/usr/lib/libgtk4-layer-shell.so"
+    if os.path.exists(lib) and lib not in os.environ.get("LD_PRELOAD", ""):
+        os.environ["LD_PRELOAD"] = (lib + " " + os.environ.get("LD_PRELOAD", "")).strip()
+        os.execv(sys.executable, [sys.executable, os.path.realpath(__file__)] + sys.argv[1:])
+
+    # uno solo: el candado se queda tomado mientras el servicio viva
+    import fcntl
+    candado = open(LOCK, "w")
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        for _ in range(50):
+            pid = pid_servicio()
+            if pid:
+                if abrir:
+                    os.kill(pid, signal.SIGUSR1)
+                break
+            time.sleep(0.05)
+        return
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)   # hasta que esté el manejador
+
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell as Layer
+
+    css = Gtk.CssProvider()
+    css.load_from_path(os.path.join(HERE, "cel.css"))
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def etiqueta(texto, *clases, x=0.0):
+        l = Gtk.Label(label=texto, xalign=x)
+        if {"nombre", "sub"} & set(clases):
+            l.set_ellipsize(3)
+        for c in clases:
+            l.add_css_class(c)
+        return l
+
+    def caja(vertical=True, esp=0, *clases):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=esp)
+        for c in clases:
+            b.add_css_class(c)
+        return b
+
+    def vaciar(b):
+        while (c := b.get_first_child()):
+            b.remove(c)
+
+    panel = {"win": None, "reloj": 0}   # reloj: el temporizador de «buscar otra vez» (uno solo)
+    ultimo = {"e": None}
+
+    def cerrar(*_):
+        if panel["reloj"]:
+            GLib.source_remove(panel["reloj"])
+            panel["reloj"] = 0
+        if panel["win"]:
+            panel["win"].destroy()
+        panel["win"] = None
+        return False
+
+    def alternar(*_):
+        # siempre devuelve True: es el manejador de la señal
+        try:
+            if panel["win"]:
+                cerrar()
+            else:
+                panel["win"] = armar(app)
+        except Exception as e:
+            print(f"cel: no se pudo abrir el panel: {e}", file=sys.stderr)
+        return True
+
+    def armar(app):
+        win = Gtk.ApplicationWindow(application=app)
+        win.add_css_class("cel")
+        Layer.init_for_window(win)
+        Layer.set_namespace(win, "code4u-cel")
+        Layer.set_layer(win, Layer.Layer.TOP)
+        for borde in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_anchor(win, borde, True)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.EXCLUSIVE)
+
+        tarjeta = caja(True, 12, "tarjeta")
+        tarjeta.set_halign(Gtk.Align.END)
+        tarjeta.set_valign(Gtk.Align.START)
+        tarjeta.set_margin_top(8)
+        tarjeta.set_margin_end(12)
+        win.set_child(tarjeta)
+
+        cab = caja(False, 8)
+        cab.append(etiqueta("MI TELÉFONO", "titulo"))
+        cab.append(Gtk.Box(hexpand=True))
+        girando = Gtk.Spinner()
+        cab.append(girando)
+        tarjeta.append(cab)
+
+        aviso = etiqueta("", "aviso")
+        aviso.set_wrap(True)
+        aviso.set_visible(False)
+        tarjeta.append(aviso)
+
+        cuerpo = caja(True, 12)
+        tarjeta.append(cuerpo)
+
+        st = {"ocupado": 0}
+
+        def decir(texto, error=True):
+            aviso.set_text(texto)
+            aviso.set_visible(bool(texto))
+            aviso.remove_css_class("ok")
+            if not error:
+                aviso.add_css_class("ok")
+
+        def trabajar(fn, luego, *args):
+            st["ocupado"] += 1
+            girando.start()
+
+            def hilo():
+                try:
+                    res = fn(*args)
+                except Exception as ex:
+                    res = ex
+                GLib.idle_add(lambda: (fin(res), False)[1])
+
+            def fin(res):
+                if panel["win"] is not win:
+                    return
+                st["ocupado"] -= 1
+                if not st["ocupado"]:
+                    girando.stop()
+                luego(res)
+            threading.Thread(target=hilo, daemon=True).start()
+
+        def refrescar():
+            trabajar(estado, pintar)
+
+        def accion(fn, ok):
+            def hecho(res):
+                if isinstance(res, Exception):
+                    decir(str(res))
+                elif isinstance(res, tuple) and not res[0]:
+                    decir(res[1] or "Algo salió mal.")
+                elif ok:
+                    decir(ok, error=False)
+                avisar_barra()
+                refrescar()
+            trabajar(fn, hecho)
+
+        def boton_grande(icono, texto, al_clic, sensible=True):
+            b = Gtk.Button()
+            b.add_css_class("accion")
+            dentro = caja(True, 4)
+            dentro.append(etiqueta(icono, "accion-icono", x=0.5))
+            dentro.append(etiqueta(texto, "accion-texto", x=0.5))
+            b.set_child(dentro)
+            b.set_hexpand(True)
+            b.set_sensitive(sensible)
+            b.connect("clicked", lambda *_: al_clic())
+            return b
+
+        def boton(texto, clase, al_clic):
+            b = Gtk.Button(label=texto, valign=Gtk.Align.CENTER)
+            b.add_css_class(clase)
+            b.connect("clicked", lambda *_: al_clic())
+            return b
+
+        def pintar(e):
+            if isinstance(e, Exception):
+                decir("No se pudo leer el teléfono: " + str(e))
+                return
+            ultimo["e"] = e
+            vaciar(cuerpo)
+            if not e["vivo"]:
+                cuerpo.append(etiqueta("KDE Connect no arrancó. Cierra y vuelve a abrir este panel.", "vacio"))
+                return
+            vinc = [d for d in e["devs"] if d["vinculado"]]
+            if not vinc:
+                pintar_vincular(e)
+                return
+            d = vinc[0]
+            # tarjeta del cel
+            fila = caja(False, 12, "cel-fila")
+            if d["alcance"]:
+                fila.add_css_class("activa")
+            fila.append(etiqueta("󰏲", "cel-icono"))
+            txt = caja(True, 0)
+            txt.set_hexpand(True)
+            txt.set_valign(Gtk.Align.CENTER)
+            txt.append(etiqueta(d["nombre"], "nombre"))
+            if d["alcance"]:
+                sub = "Conectado por Wi-Fi"
+            else:
+                sub = "Sin conexión: misma red Wi-Fi y la app KDE Connect abierta en el cel"
+            l = etiqueta(sub, "sub")
+            l.set_wrap(not d["alcance"])
+            txt.append(l)
+            fila.append(txt)
+            if d["bateria"] is not None:
+                bat = caja(True, 0)
+                bat.set_valign(Gtk.Align.CENTER)
+                bat.append(etiqueta(f"{d['bateria']}%", "bateria", "baja" if d["bateria"] <= 15 else "bien", x=1.0))
+                bat.append(etiqueta("cargando" if d["cargando"] else "batería", "sub", x=1.0))
+                fila.append(bat)
+            cuerpo.append(fila)
+
+            # acciones
+            rejilla = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
+            al = d["alcance"]
+            rejilla.attach(boton_grande("󰍹", "Ver pantalla", lambda: (lanzar("pantalla"), cerrar())), 0, 0, 1, 1)
+            rejilla.attach(boton_grande("󰈔", "Enviar archivo", lambda: (lanzar("elegir", d["id"]), cerrar()), al), 1, 0, 1, 1)
+            rejilla.attach(boton_grande("󰂞", "Hacer sonar", lambda: accion(lambda: cli("-d", d["id"], "--ring"),
+                                                                             "Sonando. Apágalo desde el cel."), al),
+                           0, 1, 1, 1)
+            rejilla.attach(boton_grande("󰅇", "Mandar lo copiado",
+                                        lambda: accion(lambda: cli("-d", d["id"], "--send-clipboard"),
+                                                       "Lo que copiaste ya está en el portapapeles del cel."), al),
+                           1, 1, 1, 1)
+            cuerpo.append(rejilla)
+
+            m = e["musica"]
+            if al and m and (m["titulo"] or m["artista"]):
+                mus = caja(False, 8, "musica")
+                t = caja(True, 0)
+                t.set_hexpand(True)
+                t.append(etiqueta("SONANDO EN EL CEL", "mini-titulo"))
+                t.append(etiqueta(m["titulo"] or "—", "nombre"))
+                if m["artista"]:
+                    t.append(etiqueta(m["artista"], "sub"))
+                mus.append(t)
+                for ic, cmd in (("󰒮", "Previous"), ("󰏤" if m["sonando"] else "󰐊", "PlayPause"), ("󰒭", "Next")):
+                    b = Gtk.Button(label=ic, valign=Gtk.Align.CENTER)
+                    b.add_css_class("icono")
+                    b.connect("clicked", lambda *_, c=cmd, r=m["ruta"]: accion(lambda: musica_accion(r, c), None))
+                    mus.append(b)
+                cuerpo.append(mus)
+
+            pie = caja(False, 8)
+            olvidar = boton("Desvincular", "secundario",
+                            lambda: accion(lambda: cli("-d", d["id"], "--unpair"), "Se desvinculó el cel."))
+            pie.append(Gtk.Box(hexpand=True))
+            pie.append(olvidar)
+            cuerpo.append(pie)
+
+        def pintar_vincular(e):
+            cuerpo.append(etiqueta("VINCULAR TU CEL", "seccion"))
+            pasos = etiqueta("1. Instala «KDE Connect» en el cel (Play Store) y ábrela.\n"
+                             "2. El cel y la laptop tienen que estar en la misma red Wi-Fi.\n"
+                             "3. Tu cel aparece abajo: presiona Vincular y acepta en el cel.", "vacio")
+            pasos.set_wrap(True)
+            cuerpo.append(pasos)
+            cerca = [d for d in e["devs"] if d["alcance"]]
+            if not cerca:
+                cuerpo.append(etiqueta("Buscando… (se actualiza solo)", "sub"))
+            for d in cerca:
+                fila = caja(False, 12, "cel-fila")
+                fila.append(etiqueta("󰏲", "cel-icono"))
+                txt = caja(True, 0)
+                txt.set_hexpand(True)
+                txt.set_valign(Gtk.Align.CENTER)
+                txt.append(etiqueta(d["nombre"], "nombre"))
+                txt.append(etiqueta("Te está pidiendo vincular" if d["pidio"] else "Disponible", "sub"))
+                fila.append(txt)
+                fila.append(boton("Aceptar" if d["pidio"] else "Vincular", "primario",
+                                  lambda i=d["id"]: accion(lambda: cli("-d", i, "--pair"),
+                                                           "Acepta la solicitud en el cel.")))
+                cuerpo.append(fila)
+            # mientras no haya cel vinculado, se vuelve a buscar cada pocos segundos
+            def otra_vez():
+                panel["reloj"] = 0
+                if panel["win"] is win and not any(d["vinculado"] for d in (ultimo["e"] or {}).get("devs", [])):
+                    subprocess.Popen(["kdeconnect-cli", "--refresh"], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+                    refrescar()
+                return False
+            if not panel["reloj"]:
+                panel["reloj"] = GLib.timeout_add_seconds(4, otra_vez)
+
+        tecla = Gtk.EventControllerKey()
+        tecla.connect("key-pressed", lambda c, k, *_: (cerrar(), True)[1] if k == Gdk.KEY_Escape else False)
+        win.add_controller(tecla)
+        clic = Gtk.GestureClick()
+
+        def clic_fuera(g, _n, x, y):
+            w = win.pick(x, y, Gtk.PickFlags.DEFAULT)
+            while w and w is not tarjeta:
+                w = w.get_parent()
+            if w is None:
+                cerrar()
+        clic.connect("pressed", clic_fuera)
+        win.add_controller(clic)
+
+        if ultimo["e"]:
+            pintar(ultimo["e"])
+        else:
+            cuerpo.append(etiqueta("Leyendo…", "vacio"))
+        win.present()
+        refrescar()
+        return win
+
+    app = Gtk.Application(application_id="org.code4u.cel", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    listo = {"ya": False}
+
+    def activar(app):
+        if listo["ya"]:
+            return
+        listo["ya"] = True
+        app.hold()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, alternar)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
+        with open(PIDF, "w") as f:   # el PID se publica cuando ya responde a la señal
+            f.write(str(os.getpid()))
+        if abrir:
+            alternar()
+    app.connect("activate", activar)
+    try:
+        app.run([])
+    finally:
+        try:
+            if int(open(PIDF).read()) == os.getpid():
+                os.remove(PIDF)
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    modo = sys.argv[1] if len(sys.argv) > 1 else ""
+    if modo == "barra":
+        barra()
+    elif modo == "servicio":
+        servicio(abrir=len(sys.argv) > 2 and sys.argv[2] == "abrir")
+    elif modo == "pantalla":
+        pantalla()
+    elif modo == "enviar":
+        enviar(sys.argv[2:])
+    elif modo == "elegir":
+        elegir_y_enviar(sys.argv[2] if len(sys.argv) > 2 else None)
+    else:
+        pedir()

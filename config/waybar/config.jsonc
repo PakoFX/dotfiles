@@ -6,7 +6,7 @@
   "spacing": 0,
   "modules-left": ["custom/brand", "hyprland/workspaces", "mpris", "custom/cava"],
   "modules-center": ["custom/dep"],
-  "modules-right": ["tray", "network", "group/audio", "group/light", "cpu", "memory", "battery", "power-profiles-daemon", "custom/notif", "custom/power"],
+  "modules-right": ["tray", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "memory", "battery", "power-profiles-daemon", "custom/notif", "custom/power"],
 
   "custom/brand": {
     "format": "CODE4U",
@@ -68,12 +68,36 @@
     "format-disconnected": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>NET</span>\nSIN SEÑAL",
     "tooltip-format": "{essid} · {signalStrength}%\n{ifname} · {ipaddr}\n↓ {bandwidthDownBytes}  ↑ {bandwidthUpBytes}",
     "justify": "right",
-    "on-click": "kitty -e nmtui"
+    "on-click": "~/.config/code4u/red/red",
+    "on-click-right": "kitty -e nmtui"
+  },
+
+  "custom/bt": {
+    "exec": "~/.config/code4u/bt/bt barra",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 10,                // se refresca al conectar/desconectar desde el panel (pkill -RTMIN+10 waybar)
+    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>BT</span>\n{}",
+    "justify": "right",
+    "on-click": "~/.config/code4u/bt/bt",
+    "on-click-right": "~/.config/code4u/bt/bt avanzado"
+  },
+
+  "custom/cel": {
+    "exec": "~/.config/code4u/cel/cel barra",
+    "return-type": "json",
+    "interval": 30,
+    "signal": 12,                // se refresca desde el panel (pkill -RTMIN+12 waybar)
+    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>CEL</span>\n{}",
+    "justify": "right",
+    "on-click": "~/.config/code4u/cel/cel",
+    "on-click-right": "~/.config/code4u/cel/cel pantalla"
   },
 
   "group/audio": {
     "orientation": "horizontal",
-    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false },
+    // la barrita de volumen sale con clic (no al pasar el mouse)
+    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false, "click-to-reveal": true },
     "modules": ["pulseaudio", "pulseaudio/slider"]
   },
   "pulseaudio": {
@@ -82,16 +106,16 @@
     "justify": "right",
     "scroll-step": 2,
     "max-volume": 100,
-    "tooltip-format": "{desc} · {volume}%\nclick: mute · der: mezclador · rueda: ±2%",
-    "on-click": "~/.config/code4u/osd vol mute",
-    "on-click-right": "pavucontrol",
-    "on-click-middle": "~/.config/code4u/osd mic mute"
+    "tooltip-format": "{desc} · {volume}%\nclic: barrita de volumen · der: elegir salida · clic de la rueda: silenciar · rueda: ±2%",
+    "on-click-right": "~/.config/code4u/audio/salida",   // elegir salida (bocinas, audífonos, Bluetooth…) o el mezclador
+    "on-click-middle": "~/.config/code4u/osd vol mute"
   },
   "pulseaudio/slider": { "min": 0, "max": 100, "orientation": "horizontal" },
 
   "group/light": {
     "orientation": "horizontal",
-    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false },
+    // la barrita de brillo sale con clic (no al pasar el mouse)
+    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false, "click-to-reveal": true },
     "modules": ["backlight", "backlight/slider"]
   },
   "backlight": {

@@ -1,0 +1,9 @@
+[Nemo Action]
+Active=true
+Name=Enviar por Bluetooth
+Comment=Manda los archivos seleccionados a tu teléfono u otro aparato emparejado
+Exec=sh -c '"$HOME/.config/code4u/bt/bt" enviar "$@"' sh %F
+Icon-Name=bluetooth
+Selection=notnone
+Extensions=nodirs;
+Quote=double

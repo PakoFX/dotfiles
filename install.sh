@@ -55,6 +55,9 @@ link "$DOTS/home/.zshrc" "$HOME/.zshrc"
 for f in "$DOTS"/home/.local/share/applications/*.desktop; do   # lanzadores (Fondos de pantalla)
   link "$f" "$HOME/.local/share/applications/$(basename "$f")"
 done
+for f in "$DOTS"/home/.local/share/nemo/actions/*.nemo_action; do   # clic derecho en Nemo: enviar por Bluetooth / al cel
+  link "$f" "$HOME/.local/share/nemo/actions/$(basename "$f")"
+done
 
 say "Alarmas y aviso de batería (timers de systemd del usuario)"
 for u in "$DOTS"/config/code4u/systemd/*; do
@@ -100,7 +103,7 @@ if [ $SYS = 1 ]; then
   say "Sistema (sudo): greetd, servicios, teclado latam"
   sudo install -m644 "$DOTS/system/greetd/config.toml" /etc/greetd/config.toml
   sudo systemctl enable greetd
-  sudo systemctl enable --now fstrim.timer paccache.timer power-profiles-daemon docker
+  sudo systemctl enable --now fstrim.timer paccache.timer power-profiles-daemon docker bluetooth NetworkManager
   sudo usermod -aG docker "$USER"
   sudo localectl set-keymap la-latin1
   sudo localectl set-x11-keymap latam

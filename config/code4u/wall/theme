@@ -141,7 +141,7 @@ def recolor(text, pal):
 
 def reload_apps():
     cmds = [
-        ["pkill", "-SIGUSR2", "-x", "waybar"],            # recarga el estilo
+        [os.path.join(REPO, "config/code4u/barra/tamano"), "aplicar"],   # regenera la barra escalada y la recarga
         ["pkill", "-SIGUSR1", "-x", "kitty"],             # recarga kitty.conf
         ["swaync-client", "-rs"],
         ["makoctl", "reload"],

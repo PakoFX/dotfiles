@@ -1,0 +1,875 @@
+#!/usr/bin/env python3
+# Panel de Bluetooth de la barra (clic en BT).
+#   bt           → abre/cierra el panel: encender/apagar, tus aparatos (con batería), buscar y emparejar
+#   bt servicio  → se queda cargado en segundo plano (lo arranca Hyprland) para que el panel abra al
+#                  instante: `bt` solo le manda una señal (SIGUSR1)
+#   bt barra     → JSON para el módulo custom/bt de waybar
+#   bt enviar <archivos…> → los manda a un aparato emparejado (clic derecho → «Enviar por Bluetooth» en Nemo)
+#   bt avanzado  → abre blueman (clic derecho en BT / «Opciones avanzadas»); al cerrarlo quita el
+#                  ícono que blueman deja en la bandeja y le regresa los emparejamientos al panel
+# Usa bluetoothctl. El servicio también es el «agente» de BlueZ (quien acepta los emparejamientos): solo
+# acepta mientras tú estás emparejando un aparato desde el panel; si un aparato desconocido lo intenta solo,
+# se rechaza. Así no hace falta blueman-applet (que ponía su propio ícono en la bandeja).
+# También recibe archivos que te mandan por Bluetooth (con bluez-obex): solo de aparatos emparejados y
+# confiables; se guardan en Descargas/Bluetooth y avisa con una notificación.
+# Colores en bt.css (plantilla en ~/dotfiles/.plantillas-tema).
+import json, os, re, shutil, signal, subprocess, sys, threading, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+PIDF = os.path.join(RUN, "code4u-bt-servicio.pid")
+LOCK = os.path.join(RUN, "code4u-bt-servicio.lock")
+BUSCAR_S = 10
+EMPAREJANDO = {"mac": None}   # el aparato que se está emparejando desde el panel (lo lee el agente)
+UNO_A_LA_VEZ = threading.Lock()   # un emparejamiento a la vez
+AGENTE = "/org/code4u/bt/agente"
+AGENTE_OBEX = "/org/code4u/bt/archivos"
+
+
+def carpeta_recibidos():
+    try:
+        base = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        base = ""
+    d = os.path.join(base or os.path.expanduser("~/Descargas"), "Bluetooth")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def nombre_libre(carpeta, nombre):
+    """foto.jpg, foto (1).jpg, foto (2).jpg…"""
+    base, ext = os.path.splitext(nombre)
+    n, cand = 1, nombre
+    while os.path.exists(os.path.join(carpeta, cand)):
+        cand = f"{base} ({n}){ext}"
+        n += 1
+    return os.path.join(carpeta, cand)
+
+
+def notificar(titulo, texto, carpeta=None):
+    """Notificación; si trae carpeta, el botón «Abrir carpeta» la abre (en un hilo: notify-send espera)."""
+    def hilo():
+        args = ["notify-send", "-a", "Bluetooth", "-i", "bluetooth", titulo, texto]
+        if carpeta:
+            args[1:1] = ["-A", "abrir=Abrir carpeta"]
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+            if carpeta and r.stdout.strip() == "abrir":
+                subprocess.Popen(["xdg-open", carpeta], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    threading.Thread(target=hilo, daemon=True).start()
+
+# ícono (Nerd Font) y nombre según el tipo que reporta el aparato
+TIPOS = {
+    "audio-headset": ("󰋋", "Audífonos"), "audio-headphones": ("󰋋", "Audífonos"),
+    "audio-card": ("󰓃", "Bocina"), "input-mouse": ("󰍽", "Mouse"), "input-keyboard": ("󰌌", "Teclado"),
+    "input-gaming": ("󰊴", "Control"), "input-tablet": ("󰓶", "Tableta"), "phone": ("󰏲", "Teléfono"),
+    "computer": ("󰟀", "Computadora"), "video-display": ("󰍹", "Pantalla"), "printer": ("󰐪", "Impresora"),
+}
+
+
+# ---------------------------------------------------------------- bluetoothctl
+def btctl(*args, timeout=15):
+    try:
+        r = subprocess.run(["bluetoothctl", *args], capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, "LC_ALL": "C"})
+    except subprocess.TimeoutExpired:
+        return 1, "", "El aparato no respondió a tiempo."
+    salida = re.sub(r"\x1b\[[0-9;]*m", "", r.stdout)
+    return r.returncode, salida, (r.stderr or salida).strip()
+
+
+def lista(*filtro):
+    _, out, _ = btctl("devices", *filtro)
+    devs = []
+    for l in out.split("\n"):   # no splitlines: un nombre con U+2028 inventaría otra fila
+        m = re.match(r"Device ([0-9A-F:]{17}) (.*)", l.strip())
+        if m:
+            devs.append((m.group(1), m.group(2)))
+    return devs
+
+
+def info(mac):
+    _, out, _ = btctl("info", mac)
+    d = {"mac": mac, "nombre": mac, "icono": "", "conectado": False, "bateria": None}
+    for l in out.split("\n"):   # no splitlines: un nombre con U+2028 inventaría otra fila
+        l = l.strip()
+        if l.startswith("Alias:") or (l.startswith("Name:") and d["nombre"] == mac):
+            d["nombre"] = l.split(":", 1)[1].strip()
+        elif l.startswith("Icon:"):
+            d["icono"] = l.split(":", 1)[1].strip()
+        elif l.startswith("Connected:"):
+            d["conectado"] = l.endswith("yes")
+        elif l.startswith("Battery Percentage:"):
+            m = re.search(r"\((\d+)\)", l)
+            d["bateria"] = int(m.group(1)) if m else None
+    return d
+
+
+def encendido():
+    rc, out, _ = btctl("show", timeout=5)
+    if rc != 0 or "Controller" not in out:
+        return None   # no hay adaptador
+    return "Powered: yes" in out
+
+
+def estado():
+    on = encendido()
+    if not on:
+        return {"on": on, "mios": []}
+    mios = [info(mac) for mac, _ in lista("Paired")]
+    mios.sort(key=lambda d: (not d["conectado"], d["nombre"].lower()))
+    return {"on": on, "mios": mios}
+
+
+def sin_nombre(mac, nombre):
+    """bluetoothctl muestra la dirección como nombre cuando el aparato no dice cómo se llama."""
+    return nombre.replace("-", ":").upper() == mac
+
+
+def buscar():
+    """Busca aparatos cerca durante BUSCAR_S segundos; devuelve los que no están emparejados y tienen nombre."""
+    btctl("--timeout", str(BUSCAR_S), "scan", "on", timeout=BUSCAR_S + 5)
+    mios = {mac for mac, _ in lista("Paired")}
+    cerca = [info(mac) for mac, nombre in lista() if mac not in mios and not sin_nombre(mac, nombre)]
+    cerca.sort(key=lambda d: d["nombre"].lower())
+    return cerca
+
+
+def ruta(mac):
+    hci = sorted(os.listdir("/sys/class/bluetooth")) if os.path.isdir("/sys/class/bluetooth") else []
+    hci = [h for h in hci if re.fullmatch(r"hci\d+", h)]
+    return f"/org/bluez/{hci[0] if hci else 'hci0'}/dev_{mac.replace(':', '_')}"
+
+
+def emparejar(mac):
+    # por D-Bus (no con bluetoothctl) para que conteste el agente de este servicio
+    if not UNO_A_LA_VEZ.acquire(blocking=False):
+        return False, "Ya hay un emparejamiento en curso; espera a que termine."
+    EMPAREJANDO["mac"] = mac
+    try:
+        r = subprocess.run(["busctl", "--system", "--timeout=45", "call", "org.bluez", ruta(mac),
+                            "org.bluez.Device1", "Pair"], capture_output=True, text=True, timeout=50)
+        err = (r.stderr or r.stdout).strip()
+        if r.returncode != 0 and not re.search(r"Already ?(Exists|Paired)", err):
+            return False, err
+    except subprocess.TimeoutExpired:
+        return False, "El aparato no respondió a tiempo."
+    finally:
+        EMPAREJANDO["mac"] = None
+        UNO_A_LA_VEZ.release()
+    rc, _, err = btctl("trust", mac)
+    if rc != 0:
+        return False, err
+    rc, _, err = btctl("connect", mac, timeout=25)
+    return rc == 0, err
+
+
+def mensaje_error(err):
+    e = err.lower()
+    if "not available" in e or "notavailable" in e:
+        return "El aparato ya no está visible. Ponlo en modo de emparejar y vuelve a buscar."
+    if "authentication" in e or "auth" in e:
+        return "No se pudo emparejar: el aparato rechazó la conexión o el código no coincidió."
+    if "in progress" in e:
+        return "Ya hay una conexión en curso; espera un momento."
+    if "a tiempo" in e or "timeout" in e:
+        return "El aparato no respondió a tiempo. Acércalo y vuelve a intentar."
+    if "page-timeout" in e or "host is down" in e or "connect failed" in e or "failed" in e:
+        return "No se pudo conectar. Revisa que el aparato esté encendido y cerca."
+    return err.splitlines()[-1] if err else "Algo salió mal."
+
+
+def icono(d):
+    return TIPOS.get(d["icono"], ("󰂯", "Aparato"))
+
+
+# ---------------------------------------------------------------- barra
+def barra():
+    on = encendido()
+    if on is None:
+        print(json.dumps({"text": "—", "tooltip": "No hay Bluetooth en este equipo", "class": "sin"}), flush=True)
+        return
+    if not on:
+        print(json.dumps({"text": "OFF", "tooltip": "Bluetooth apagado\nClic: abrir el panel", "class": "apagado"}),
+              flush=True)
+        return
+    con = [info(mac) for mac, _ in lista("Connected")]
+    if con:
+        lineas = []
+        for d in con:
+            lineas.append(d["nombre"] + (f" · batería {d['bateria']} %" if d["bateria"] is not None else ""))
+        texto = f"󰂱 {len(con)}"
+        tip = "\n".join(lineas) + "\nClic: abrir el panel"
+        cls = "conectado"
+    else:
+        texto, tip, cls = "ON", "Bluetooth encendido, nada conectado\nClic: abrir el panel", "encendido"
+    print(json.dumps({"text": texto, "tooltip": tip, "class": cls}, ensure_ascii=False), flush=True)
+
+
+def entorno_limpio():
+    """Sin el LD_PRELOAD de gtk4-layer-shell: las apps GTK3 (blueman) truenan con él."""
+    env = dict(os.environ)
+    pre = " ".join(x for x in env.get("LD_PRELOAD", "").split() if "gtk4-layer-shell" not in x)
+    if pre:
+        env["LD_PRELOAD"] = pre
+    else:
+        env.pop("LD_PRELOAD", None)
+    return env
+
+
+OPP = "00001105-0000-1000-8000-00805f9b34fb"   # OBEX Object Push: el aparato acepta archivos
+
+
+def elegir_destino():
+    """Aparatos emparejados que reciben archivos. Si hay uno, ese; si hay varios, se pregunta con rofi."""
+    cands = []
+    for mac, _ in lista("Paired"):
+        _, out, _ = btctl("info", mac, timeout=5)
+        if OPP in out.lower():
+            cands.append(info(mac))
+    if len(cands) <= 1:
+        return cands[0] if cands else None
+    tema = os.path.expanduser("~/.config/code4u/power.rasi")
+    filas = "\n".join(f"{icono(d)[0]}  {d['nombre']}" for d in cands)
+    r = subprocess.run(["rofi", "-dmenu", "-i", "-no-custom", "-p", "ENVIAR A", "-format", "i", "-theme", tema,
+                        "-me-select-entry", "", "-me-accept-entry", "MousePrimary"],
+                       input=filas, capture_output=True, text=True)
+    return cands[int(r.stdout)] if r.stdout.strip().isdigit() else None
+
+
+def enviar(archivos):
+    def aviso(titulo, texto):
+        # aquí sin hilo: el proceso termina enseguida y el aviso se perdería
+        subprocess.run(["notify-send", "-a", "Bluetooth", "-i", "bluetooth", titulo, texto], capture_output=True)
+
+    archivos = [os.path.abspath(a) for a in archivos if os.path.isfile(a)]
+    if not archivos:
+        aviso("No hay archivos para enviar", "Elige uno o más archivos (las carpetas no se pueden mandar).")
+        return
+    if not encendido():
+        aviso("El Bluetooth está apagado", "Enciéndelo en el panel BT de la barra y vuelve a intentar.")
+        return
+    dev = elegir_destino()
+    if not dev:
+        aviso("No hay a quién enviar", "Empareja tu teléfono desde el panel BT de la barra.")
+        return
+    import gi
+    from gi.repository import Gio, GLib
+    cuantos = f"{len(archivos)} archivos" if len(archivos) > 1 else f"«{os.path.basename(archivos[0])}»"
+    aviso(f"Enviando a {dev['nombre']}", f"{cuantos}. Acepta en el teléfono si te lo pide.")
+    ses = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def llamar(ruta_obj, interfaz, metodo, args, tipo, espera=30000):
+        return ses.call_sync("org.bluez.obex", ruta_obj, interfaz, metodo, args, GLib.VariantType(tipo),
+                             Gio.DBusCallFlags.NONE, espera, None).unpack()
+
+    sesion = None
+    enviados, fallo = 0, ""
+    try:
+        sesion = llamar("/org/bluez/obex", "org.bluez.obex.Client1", "CreateSession",
+                        GLib.Variant("(sa{sv})", (dev["mac"], {"Target": GLib.Variant("s", "opp")})), "(o)", 60000)[0]
+        for a in archivos:
+            transfer = llamar(sesion, "org.bluez.obex.ObjectPush1", "SendFile",
+                              GLib.Variant("(s)", (a,)), "(oa{sv})")[0]
+            estado = "queued"
+            limite = time.time() + 600   # hasta 10 min: archivos grandes o el teléfono esperando a que aceptes
+            while estado in ("queued", "active", "suspended") and time.time() < limite:
+                time.sleep(0.5)
+                try:
+                    estado = llamar(transfer, "org.freedesktop.DBus.Properties", "Get",
+                                    GLib.Variant("(ss)", ("org.bluez.obex.Transfer1", "Status")), "(v)", 5000)[0]
+                except GLib.Error:
+                    # el objeto desaparece al terminar: si fue rechazado, CreateSession/SendFile ya lo habría dicho
+                    estado = "complete"
+            if estado == "complete":
+                enviados += 1
+            else:
+                fallo = f"«{os.path.basename(a)}» no se envió (¿lo rechazaste en el teléfono?)."
+                break
+    except GLib.Error as e:
+        m = e.message
+        if "Unable to find service" in m or "Unable to connect" in m or "Host is down" in m or "Timed out" in m:
+            fallo = "No se pudo conectar. Revisa que el teléfono tenga el Bluetooth prendido y esté cerca."
+        elif "Rejected" in m or "Forbidden" in m:
+            fallo = "El teléfono rechazó el archivo."
+        else:
+            fallo = m.split(": ", 1)[-1]
+    finally:
+        if sesion:
+            try:
+                llamar("/org/bluez/obex", "org.bluez.obex.Client1", "RemoveSession",
+                       GLib.Variant("(o)", (sesion,)), "()", 5000)
+            except GLib.Error:
+                pass
+    if fallo:
+        extra = f" Se enviaron {enviados} de {len(archivos)}." if enviados else ""
+        aviso("No se pudo enviar", fallo + extra)
+    else:
+        aviso("Enviado", f"{cuantos} a {dev['nombre']}.")
+
+
+def avanzado():
+    subprocess.run(["blueman-manager"], env=entorno_limpio(), stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # blueman-manager arranca blueman-applet, que pone su ícono y se vuelve el agente: se quita
+    subprocess.run(["pkill", "-f", "/usr/bin/blueman-(applet|tray)"], capture_output=True)
+    pid = pid_servicio()
+    if pid:
+        os.kill(pid, signal.SIGUSR2)   # el servicio vuelve a ser el agente predeterminado
+    avisar_barra()
+
+
+def avisar_barra():
+    subprocess.run(["pkill", "-RTMIN+10", "-x", "waybar"], capture_output=True)
+
+
+# ---------------------------------------------------------------- servicio
+def pid_servicio():
+    """PID del servicio si de verdad es este script en modo servicio (no otro proceso que reusó el PID)."""
+    try:
+        pid = int(open(PIDF).read())
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().split(b"\0")
+    except (OSError, ValueError):
+        return None
+    yo = os.path.realpath(__file__)
+    if b"servicio" in args and any(os.path.realpath(a.decode(errors="ignore")) == yo for a in args if a):
+        return pid
+    return None
+
+
+def pedir():
+    pid = pid_servicio()
+    if pid:
+        try:
+            os.kill(pid, signal.SIGUSR1)
+            return
+        except OSError:
+            pass
+    subprocess.Popen([os.path.realpath(__file__), "servicio", "abrir"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def servicio(abrir=False):
+    # gtk4-layer-shell tiene que cargarse antes que libwayland: se vuelve a lanzar con LD_PRELOAD
+    lib = "/usr/lib/libgtk4-layer-shell.so"
+    if os.path.exists(lib) and lib not in os.environ.get("LD_PRELOAD", ""):
+        os.environ["LD_PRELOAD"] = (lib + " " + os.environ.get("LD_PRELOAD", "")).strip()
+        os.execv(sys.executable, [sys.executable, os.path.realpath(__file__)] + sys.argv[1:])
+
+    # uno solo: el candado se queda tomado mientras el servicio viva
+    import fcntl
+    candado = open(LOCK, "w")
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        for _ in range(50):
+            pid = pid_servicio()
+            if pid:
+                if abrir:
+                    os.kill(pid, signal.SIGUSR1)
+                break
+            time.sleep(0.05)
+        return
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)   # hasta que estén los manejadores
+    signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell as Layer
+
+    css = Gtk.CssProvider()
+    css.load_from_path(os.path.join(HERE, "bt.css"))
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def etiqueta(texto, *clases, x=0.0):
+        l = Gtk.Label(label=texto, xalign=x)
+        if {"nombre", "sub"} & set(clases):
+            l.set_ellipsize(3)
+        for c in clases:
+            l.add_css_class(c)
+        return l
+
+    def caja(vertical=True, esp=0, *clases):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=esp)
+        for c in clases:
+            b.add_css_class(c)
+        return b
+
+    def vaciar(b):
+        while (c := b.get_first_child()):
+            b.remove(c)
+
+    def boton(texto, clase, al_clic):
+        b = Gtk.Button(label=texto, valign=Gtk.Align.CENTER)
+        b.add_css_class(clase)
+        b.connect("clicked", lambda *_: al_clic())
+        return b
+
+    panel = {"win": None}
+    ultimo = {"e": None, "cerca": []}   # se muestra al abrir mientras bluetoothctl lee de nuevo
+
+    def cerrar(*_):
+        if panel["win"]:
+            panel["win"].destroy()
+        panel["win"] = None
+        return False
+
+    def alternar(*_):
+        # siempre devuelve True: es el manejador de la señal
+        try:
+            if panel["win"]:
+                cerrar()
+            else:
+                panel["win"] = armar(app)
+        except Exception as e:
+            print(f"bt: no se pudo abrir el panel: {e}", file=sys.stderr)
+        return True
+
+    def armar(app):
+        win = Gtk.ApplicationWindow(application=app)
+        win.add_css_class("bt")
+        Layer.init_for_window(win)
+        Layer.set_namespace(win, "code4u-bt")
+        Layer.set_layer(win, Layer.Layer.TOP)
+        # la capa cubre la pantalla (transparente) y la tarjeta va arriba a la derecha:
+        # un clic fuera de la tarjeta la cierra
+        for borde in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_anchor(win, borde, True)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.EXCLUSIVE)
+
+        tarjeta = caja(True, 12, "tarjeta")
+        tarjeta.set_halign(Gtk.Align.END)
+        tarjeta.set_valign(Gtk.Align.START)
+        tarjeta.set_margin_top(8)
+        tarjeta.set_margin_end(12)
+        win.set_child(tarjeta)
+
+        # encabezado
+        cab = caja(False, 8)
+        cab.append(etiqueta("BLUETOOTH", "titulo"))
+        cab.append(Gtk.Box(hexpand=True))
+        girando = Gtk.Spinner()
+        cab.append(girando)
+        sw = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text="Encender o apagar el Bluetooth")
+        cab.append(sw)
+        tarjeta.append(cab)
+
+        aviso = etiqueta("", "aviso")
+        aviso.set_wrap(True)
+        aviso.set_visible(False)
+        tarjeta.append(aviso)
+
+        mios_t = etiqueta("TUS APARATOS", "seccion")
+        tarjeta.append(mios_t)
+        mios = caja(True, 4)
+        tarjeta.append(mios)
+
+        cerca_cab = caja(False, 8)
+        cerca_t = etiqueta("APARATOS CERCA", "seccion")
+        cerca_t.set_hexpand(True)
+        cerca_cab.append(cerca_t)
+        buscar_btn = Gtk.Button(label="Buscar", valign=Gtk.Align.CENTER)
+        buscar_btn.add_css_class("primario")
+        cerca_cab.append(buscar_btn)
+        tarjeta.append(cerca_cab)
+        cerca = caja(True, 4)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(300)
+        scroll.set_child(cerca)
+        tarjeta.append(scroll)
+
+        avanzado = Gtk.Button(label="Opciones avanzadas")
+        avanzado.add_css_class("secundario")
+        tarjeta.append(avanzado)
+
+        st = {"ocupado": 0, "sw_bloq": False, "buscando": False}
+
+        def decir(texto, error=True):
+            aviso.set_text(texto)
+            aviso.set_visible(bool(texto))
+            aviso.remove_css_class("ok")
+            if not error:
+                aviso.add_css_class("ok")
+
+        def trabajar(fn, luego, *args):
+            """Corre fn(*args) en un hilo y luego(resultado) en GTK, si el panel sigue abierto."""
+            st["ocupado"] += 1
+            girando.start()
+
+            def hilo():
+                try:
+                    res = fn(*args)
+                except Exception as ex:
+                    res = ex
+                GLib.idle_add(lambda: (fin(res), False)[1])
+
+            def fin(res):
+                if panel["win"] is not win:   # se cerró mientras trabajaba
+                    return
+                st["ocupado"] -= 1
+                if not st["ocupado"]:
+                    girando.stop()
+                luego(res)
+            threading.Thread(target=hilo, daemon=True).start()
+
+        def refrescar():
+            trabajar(estado, pintar)
+
+        def fila(d, botones, subtexto, activa=False):
+            f = caja(False, 12, "fila")
+            if activa:
+                f.add_css_class("activa")
+            ic, tipo = icono(d)
+            f.append(etiqueta(ic, "icono-tipo"))
+            txt = caja(True, 0)
+            txt.set_hexpand(True)
+            txt.set_valign(Gtk.Align.CENTER)
+            txt.append(etiqueta(d["nombre"], "nombre"))
+            txt.append(etiqueta(subtexto or tipo, "sub"))
+            f.append(txt)
+            for b in botones:
+                f.append(b)
+            return f
+
+        def pintar(e):
+            if isinstance(e, Exception):
+                decir("No se pudo leer el Bluetooth: " + str(e))
+                return
+            ultimo["e"] = e
+            st["sw_bloq"] = True
+            sw.set_active(bool(e["on"]))
+            sw.set_sensitive(e["on"] is not None)
+            st["sw_bloq"] = False
+            vaciar(mios)
+            prendido = bool(e["on"])
+            for w in (mios_t, mios, cerca_cab, scroll):
+                w.set_visible(prendido)
+            if e["on"] is None:
+                decir("No se encontró Bluetooth en este equipo.")
+                return
+            if not prendido:
+                decir("El Bluetooth está apagado. Enciéndelo con el interruptor.", error=False)
+                return
+            if aviso.get_text().startswith("El Bluetooth está apagado"):
+                decir("")
+            if not e["mios"]:
+                mios.append(etiqueta("Todavía no tienes aparatos. Ponlo en modo de emparejar y presiona Buscar.",
+                                     "vacio"))
+            for d in e["mios"]:
+                ic, tipo = icono(d)
+                if d["conectado"]:
+                    sub = "Conectado" + (f" · batería {d['bateria']} %" if d["bateria"] is not None else "")
+                    principal = boton("Desconectar", "secundario",
+                                      lambda m=d["mac"], n=d["nombre"]: accion(lambda: btctl("disconnect", m),
+                                                                               f"Se desconectó «{n}»."))
+                else:
+                    sub = f"{tipo} · guardado"
+                    principal = boton("Conectar", "secundario",
+                                      lambda m=d["mac"], n=d["nombre"]: accion(lambda: btctl("connect", m, timeout=25),
+                                                                               f"Conectado a «{n}».", n))
+                olvidar = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                                     tooltip_text="Olvidar este aparato (tendrás que emparejarlo de nuevo)")
+                olvidar.add_css_class("icono")
+                olvidar.connect("clicked", lambda *_, m=d["mac"], n=d["nombre"]:
+                                accion(lambda: btctl("remove", m), f"Se olvidó «{n}»."))
+                mios.append(fila(d, [principal, olvidar], sub, activa=d["conectado"]))
+            pintar_cerca(ultimo["cerca"])
+
+        def pintar_cerca(lst):
+            vaciar(cerca)
+            if st["buscando"]:
+                cerca.append(etiqueta(f"Buscando… (unos {BUSCAR_S} segundos)", "vacio"))
+                return
+            mios_mac = {d["mac"] for d in (ultimo["e"] or {}).get("mios", [])}
+            lst = [d for d in lst if d["mac"] not in mios_mac]
+            if not lst:
+                cerca.append(etiqueta("Pon tu aparato en modo de emparejar (casi siempre dejando presionado "
+                                      "su botón de encendido o de Bluetooth) y presiona Buscar.", "vacio"))
+                cerca.get_last_child().set_wrap(True)
+                return
+            for d in lst:
+                emp = boton("Emparejar", "secundario",
+                            lambda m=d["mac"], n=d["nombre"]: accion(lambda: emparejar(m), f"Listo: «{n}» conectado.", n))
+                cerca.append(fila(d, [emp], None))
+
+        def accion(fn, ok, conectando=None):
+            if conectando:
+                decir(f"Conectando con «{conectando}»…", error=False)
+
+            def hecho(res):
+                if isinstance(res, Exception):
+                    decir(mensaje_error(str(res)))
+                else:
+                    exito, err = (res[0] == 0, res[2]) if len(res) == 3 else res
+                    decir(ok if exito else mensaje_error(err), error=not exito)
+                avisar_barra()
+                refrescar()
+            trabajar(fn, hecho)
+
+        def al_buscar(*_):
+            if st["buscando"]:
+                return
+            st["buscando"] = True
+            buscar_btn.set_sensitive(False)
+            pintar_cerca([])
+
+            def listo(res):
+                st["buscando"] = False
+                buscar_btn.set_sensitive(True)
+                if isinstance(res, Exception):
+                    decir("No se pudo buscar: " + str(res))
+                    res = []
+                ultimo["cerca"] = res
+                pintar_cerca(res)
+            trabajar(buscar, listo)
+        buscar_btn.connect("clicked", al_buscar)
+
+        def al_switch(w, on):
+            if st["sw_bloq"]:
+                return False
+            accion(lambda: btctl("power", "on" if on else "off"), "Bluetooth encendido." if on else "Bluetooth apagado.")
+            return False
+        sw.connect("state-set", al_switch)
+
+        def abrir_avanzado(*_):
+            p = subprocess.Popen([os.path.realpath(__file__), "avanzado"], env=entorno_limpio(),
+                                 start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            threading.Thread(target=p.wait, daemon=True).start()   # sin procesos zombi
+            cerrar()
+        avanzado.connect("clicked", abrir_avanzado)
+
+        tecla = Gtk.EventControllerKey()
+        tecla.connect("key-pressed", lambda c, k, *_: (cerrar(), True)[1] if k == Gdk.KEY_Escape else False)
+        win.add_controller(tecla)
+        clic = Gtk.GestureClick()
+
+        def clic_fuera(g, _n, x, y):
+            w = win.pick(x, y, Gtk.PickFlags.DEFAULT)
+            while w and w is not tarjeta:
+                w = w.get_parent()
+            if w is None:
+                cerrar()
+        clic.connect("pressed", clic_fuera)
+        win.add_controller(clic)
+
+        if ultimo["e"]:
+            pintar(ultimo["e"])
+        else:
+            mios.append(etiqueta("Leyendo…", "vacio"))
+            pintar_cerca([])
+        win.present()
+        refrescar()
+        return win
+
+    # ---------- agente de BlueZ
+    XML = """<node><interface name="org.bluez.Agent1">
+      <method name="Release"/>
+      <method name="RequestPinCode"><arg type="o" direction="in"/><arg type="s" direction="out"/></method>
+      <method name="DisplayPinCode"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+      <method name="RequestPasskey"><arg type="o" direction="in"/><arg type="u" direction="out"/></method>
+      <method name="DisplayPasskey"><arg type="o" direction="in"/><arg type="u" direction="in"/><arg type="q" direction="in"/></method>
+      <method name="RequestConfirmation"><arg type="o" direction="in"/><arg type="u" direction="in"/></method>
+      <method name="RequestAuthorization"><arg type="o" direction="in"/></method>
+      <method name="AuthorizeService"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+      <method name="Cancel"/>
+    </interface></node>"""
+
+    def mac_de(ruta_dev):
+        m = re.search(r"dev_([0-9A-F_]{17})$", ruta_dev)
+        return m.group(1).replace("_", ":") if m else ""
+
+    def confiable(con, ruta_dev):
+        """Lee Paired/Trusted del objeto D-Bus del aparato (no del texto de bluetoothctl, que incluye su nombre)."""
+        for prop in ("Paired", "Trusted"):
+            try:
+                v = con.call_sync("org.bluez", ruta_dev, "org.freedesktop.DBus.Properties", "Get",
+                                  GLib.Variant("(ss)", ("org.bluez.Device1", prop)), GLib.VariantType("(v)"),
+                                  Gio.DBusCallFlags.NONE, 1000, None).unpack()[0]
+            except GLib.Error:
+                return False
+            if not v:
+                return False
+        return True
+
+    def agente(con, remitente, ruta_obj, interfaz, metodo, params, inv):
+        args = params.unpack()
+        mac = mac_de(args[0]) if args and isinstance(args[0], str) else ""
+        rechazo = ("org.bluez.Error.Rejected", "Rechazado")
+        if metodo in ("Release", "Cancel", "DisplayPinCode", "DisplayPasskey"):
+            inv.return_value(None)
+        elif metodo in ("RequestConfirmation", "RequestAuthorization"):
+            # solo el aparato que tú estás emparejando desde el panel
+            if mac and mac == EMPAREJANDO["mac"]:
+                inv.return_value(None)
+            else:
+                inv.return_dbus_error(*rechazo)
+        elif metodo == "AuthorizeService":
+            # solo aparatos ya emparejados y marcados como confiables
+            if args and confiable(con, args[0]):
+                inv.return_value(None)
+            else:
+                inv.return_dbus_error(*rechazo)
+        elif metodo == "RequestPinCode" and mac == EMPAREJANDO["mac"]:
+            inv.return_value(GLib.Variant("(s)", ("0000",)))   # aparatos viejos sin pantalla
+        else:
+            inv.return_dbus_error(*rechazo)
+
+    def registrar_agente():
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            info_xml = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+            bus.register_object(AGENTE, info_xml, agente, None, None)
+            reclamar(bus)
+            # no se aceptan emparejamientos que inicie otro aparato (solo afecta a los entrantes;
+            # los que inicias desde el panel siguen funcionando)
+            btctl("pairable", "off", timeout=5)
+            # si bluetoothd se reinicia, el agente se pierde: se vuelve a registrar cuando reaparece
+            Gio.bus_watch_name_on_connection(bus, "org.bluez", Gio.BusNameWatcherFlags.NONE,
+                                             lambda c, n, o: (reclamar(c), btctl("pairable", "off", timeout=5)),
+                                             None)
+            return bus
+        except GLib.Error as e:
+            print(f"bt: no se pudo registrar el agente: {e.message}", file=sys.stderr)
+            return None
+
+    def reclamar(bus):
+        """Registra el agente en BlueZ y lo vuelve el predeterminado (también tras cerrar blueman)."""
+        for metodo, firma in (("RegisterAgent", GLib.Variant("(os)", (AGENTE, "NoInputNoOutput"))),
+                              ("RequestDefaultAgent", GLib.Variant("(o)", (AGENTE,)))):
+            try:
+                bus.call_sync("org.bluez", "/org/bluez", "org.bluez.AgentManager1", metodo, firma,
+                              None, Gio.DBusCallFlags.NONE, 5000, None)
+            except GLib.Error as e:
+                if "AlreadyExists" not in e.message:
+                    print(f"bt: {metodo}: {e.message}", file=sys.stderr)
+        return True
+
+    # ---------- agente de archivos (bluez-obex): recibir lo que te mandan
+    XML_OBEX = """<node><interface name="org.bluez.obex.Agent1">
+      <method name="Release"/>
+      <method name="AuthorizePush"><arg type="o" direction="in"/><arg type="s" direction="out"/></method>
+      <method name="Cancel"/>
+    </interface></node>"""
+    recibiendo = {}   # ruta del transfer → {"tmp", "nombre", "de"}
+
+    def props(con, ruta_obj, interfaz):
+        try:
+            return con.call_sync("org.bluez.obex", ruta_obj, "org.freedesktop.DBus.Properties", "GetAll",
+                                 GLib.Variant("(s)", (interfaz,)), GLib.VariantType("(a{sv})"),
+                                 Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        except GLib.Error:
+            return {}
+
+    def agente_obex(con, remitente, ruta_obj, interfaz, metodo, params, inv):
+        if metodo != "AuthorizePush":
+            inv.return_value(None)
+            return
+        transfer = params.unpack()[0]
+        t = props(con, transfer, "org.bluez.obex.Transfer1")
+        sesion = props(con, t.get("Session", "/"), "org.bluez.obex.Session1")
+        mac = (sesion.get("Destination") or "").upper()
+        sistema = app.bus_agente
+        dev = info(mac) if re.fullmatch(r"[0-9A-F:]{17}", mac) else None
+        if not (sistema and dev and confiable(sistema, ruta(mac))):
+            inv.return_dbus_error("org.bluez.obex.Error.Rejected", "Aparato no emparejado")
+            return
+        nombre = os.path.basename(t.get("Name") or "archivo") or "archivo"
+        # obexd guarda en su carpeta (~/.cache/obexd); al terminar se mueve a Descargas/Bluetooth
+        tmp = f"code4u-{int(time.time() * 1000)}-{nombre}"
+        recibiendo[transfer] = {"tmp": tmp, "nombre": nombre, "de": dev["nombre"]}
+        inv.return_value(GLib.Variant("(s)", (tmp,)))
+
+    def transfer_cambio(con, remitente, ruta_obj, interfaz, senal, params):
+        r = recibiendo.get(ruta_obj)
+        if not r:
+            return
+        _, cambios, _ = params.unpack()
+        estado = cambios.get("Status")
+        if estado == "complete":
+            recibiendo.pop(ruta_obj, None)
+            cache = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "obexd")
+            origen = os.path.join(cache, r["tmp"])
+            carpeta = carpeta_recibidos()
+            try:
+                destino = nombre_libre(carpeta, r["nombre"])
+                shutil.move(origen, destino)
+                notificar("Archivo recibido", f"«{os.path.basename(destino)}» de {r['de']}", carpeta)
+            except OSError as e:
+                notificar("No se pudo guardar el archivo", f"{r['nombre']}: {e.strerror}")
+        elif estado == "error":
+            recibiendo.pop(ruta_obj, None)
+            notificar("No se recibió el archivo", f"«{r['nombre']}» de {r['de']}: se cortó la transferencia.")
+
+    def registrar_obex(con, *_):
+        try:
+            con.call_sync("org.bluez.obex", "/org/bluez/obex", "org.bluez.obex.AgentManager1", "RegisterAgent",
+                          GLib.Variant("(o)", (AGENTE_OBEX,)), None, Gio.DBusCallFlags.NONE, 5000, None)
+        except GLib.Error as e:
+            if "AlreadyExists" not in e.message:
+                print(f"bt: no se pudo registrar el agente de archivos: {e.message}", file=sys.stderr)
+
+    def preparar_obex():
+        try:
+            ses = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            ses.register_object(AGENTE_OBEX, Gio.DBusNodeInfo.new_for_xml(XML_OBEX).interfaces[0],
+                                agente_obex, None, None)
+            ses.signal_subscribe("org.bluez.obex", "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                 None, "org.bluez.obex.Transfer1", Gio.DBusSignalFlags.NONE, transfer_cambio)
+            # obexd arranca bajo demanda (D-Bus); se registra cuando aparece y otra vez si se reinicia
+            Gio.bus_watch_name_on_connection(ses, "org.bluez.obex", Gio.BusNameWatcherFlags.AUTO_START,
+                                             registrar_obex, None)
+            return ses
+        except GLib.Error as e:
+            print(f"bt: no se pudo preparar la recepción de archivos: {e.message}", file=sys.stderr)
+            return None
+
+    app = Gtk.Application(application_id="org.code4u.bt", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    listo = {"ya": False}
+
+    def activar(app):
+        if listo["ya"]:
+            return
+        listo["ya"] = True
+        app.hold()
+        app.bus_agente = registrar_agente()
+        app.bus_obex = preparar_obex()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, alternar)
+        if app.bus_agente:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, reclamar, app.bus_agente)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
+        with open(PIDF, "w") as f:   # el PID se publica cuando ya responde a la señal
+            f.write(str(os.getpid()))
+        if abrir:
+            alternar()
+    app.connect("activate", activar)
+    try:
+        app.run([])
+    finally:
+        try:
+            if int(open(PIDF).read()) == os.getpid():
+                os.remove(PIDF)
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    modo = sys.argv[1] if len(sys.argv) > 1 else ""
+    if modo == "barra":
+        barra()
+    elif modo == "avanzado":
+        avanzado()
+    elif modo == "enviar":
+        enviar(sys.argv[2:])
+    elif modo == "servicio":
+        servicio(abrir=len(sys.argv) > 2 and sys.argv[2] == "abrir")
+    else:
+        pedir()

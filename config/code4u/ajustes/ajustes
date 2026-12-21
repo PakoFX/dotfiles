@@ -1,0 +1,1175 @@
+#!/usr/bin/env python3
+# Ajustes del sistema (CODE4U). Una sección por tema; cada opción dice qué cambia.
+#   ajustes            → abre la app (si ya está abierta, la trae al frente)
+#   ajustes <sección>  → abre directo en una sección: red, bluetooth, sonido, pantalla, apariencia,
+#                        entrada, energia, avisos, fecha, atajos, sistema
+# Dónde se guarda cada cosa:
+#   teclado/mouse/touchpad → ~/.local/state/code4u/entrada (lo lee hyprland.lua)
+#   luz nocturna           → ~/.config/hypr/hyprsunset.conf
+#   tiempos de inactividad → ~/.config/hypr/hypridle.conf
+#   tamaño de la barra     → barra/tamano
+#   transparencia          → wall/vidrio      ·  reloj 12/24 h → reloj formato
+# Colores en ajustes.css (plantilla en ~/dotfiles/.plantillas-tema).
+import json, os, re, shlex, subprocess, sys, threading
+
+HOME = os.path.expanduser("~")
+HERE = os.path.dirname(os.path.realpath(__file__))
+CODE4U = os.path.join(HOME, ".config/code4u")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+ENTRADA = os.path.join(STATE, "entrada")
+SUNSET = os.path.join(HOME, ".config/hypr/hyprsunset.conf")
+IDLE = os.path.join(HOME, ".config/hypr/hypridle.conf")
+LUZ_ESTADO = os.path.join(RUN, "code4u-luz")
+SFX_MUTE = os.path.join(CODE4U, "sfx/.mute")
+
+ENTRADA_DEF = {"repeat_delay": 250, "repeat_rate": 40, "sensitivity": 0.0,
+               "natural_scroll": True, "tap_to_click": True, "disable_while_typing": True}
+
+
+# ---------------------------------------------------------------- utilidades
+def cmd(*args, timeout=10):
+    """Corre un comando y regresa su salida (texto vacío si falla)."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, "LC_ALL": "C"})
+        return r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def ok(*args, timeout=10):
+    try:
+        return subprocess.run(args, capture_output=True, timeout=timeout).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def lanzar(*args):
+    """Abre un programa aparte (no espera)."""
+    try:
+        subprocess.Popen(args, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def en_terminal(comando):
+    lanzar("kitty", "-e", "bash", "-c", comando + '; echo; read -n1 -rsp "Presiona una tecla para cerrar…"')
+
+
+# ---------- teclado / mouse
+def leer_entrada():
+    e = dict(ENTRADA_DEF)
+    try:
+        lineas = open(ENTRADA).read().splitlines()
+    except OSError:
+        return e
+    for l in lineas:   # una línea mala no tira las demás
+        k, _, v = l.strip().partition("=")
+        if k in e:
+            d = ENTRADA_DEF[k]
+            try:
+                e[k] = (v == "true") if isinstance(d, bool) else type(d)(float(v))
+            except (ValueError, OverflowError):
+                pass
+    return e
+
+
+def guardar_entrada(e):
+    os.makedirs(STATE, exist_ok=True)
+    with open(ENTRADA + ".tmp", "w") as f:
+        for k, v in e.items():
+            f.write(f"{k}={str(v).lower() if isinstance(v, bool) else v}\n")
+    os.replace(ENTRADA + ".tmp", ENTRADA)
+    lua = lambda v: str(v).lower() if isinstance(v, bool) else str(v)
+    cmd("hyprctl", "eval",
+        "hl.config({input={repeat_delay=%s, repeat_rate=%s, sensitivity=%s, touchpad={natural_scroll=%s, "
+        "tap_to_click=%s, disable_while_typing=%s}}})" % tuple(lua(e[k]) for k in (
+            "repeat_delay", "repeat_rate", "sensitivity", "natural_scroll", "tap_to_click", "disable_while_typing")))
+
+
+# ---------- luz nocturna (hyprsunset)
+PERFIL_RE = re.compile(r"profile\s*\{[^}]*\}")
+
+
+def es_dia(bloque):
+    return re.search(r"^\s*identity\s*=\s*(true|1|yes|on)\s*$", bloque, re.M | re.I) is not None
+
+
+def leer_sunset():
+    """Hora de inicio (perfil con temperatura), hora de fin (perfil identity = true) y temperatura."""
+    s = {"inicio": 20, "fin": 7, "temp": 4200}
+    try:
+        txt = open(SUNSET).read()
+    except OSError:
+        return s
+    for p in PERFIL_RE.findall(txt):
+        hora = re.search(r"time\s*=\s*(\d+):", p)
+        if not hora:
+            continue
+        if es_dia(p):
+            s["fin"] = int(hora.group(1))
+        else:
+            s["inicio"] = int(hora.group(1))
+            t = re.search(r"temperature\s*=\s*(\d+)", p)
+            if t:
+                s["temp"] = int(t.group(1))
+    return s
+
+
+def guardar_sunset(s):
+    """Cambia solo la hora (sin tocar los minutos) y la temperatura; lo demás del archivo se queda."""
+    try:
+        txt = open(SUNSET).read()
+    except OSError:
+        txt = ""
+    vistos = {"dia": False, "noche": False}
+
+    def cambiar(m):
+        b = m.group(0)
+        dia = es_dia(b)
+        vistos["dia" if dia else "noche"] = True
+        b = re.sub(r"(time\s*=\s*)\d+(:\d+)", lambda x: f"{x.group(1)}{s['fin' if dia else 'inicio']}{x.group(2)}", b)
+        if not dia:
+            if re.search(r"temperature\s*=", b):
+                b = re.sub(r"(temperature\s*=\s*)\d+", lambda x: f"{x.group(1)}{s['temp']}", b)
+            else:
+                b = b[:-1].rstrip() + f"\n    temperature = {s['temp']}\n}}"
+        return b
+    txt = PERFIL_RE.sub(cambiar, txt)
+    if not vistos["dia"]:
+        txt += f"\nprofile {{\n    time = {s['fin']}:00\n    identity = true\n}}\n"
+    if not vistos["noche"]:
+        txt += f"\nprofile {{\n    time = {s['inicio']}:00\n    temperature = {s['temp']}\n}}\n"
+    with open(SUNSET, "w") as f:
+        f.write(txt)
+    reiniciar("hyprsunset")
+
+
+def reiniciar(prog):
+    """Cierra el programa, espera a que termine y lo vuelve a abrir (solo lee su archivo al arrancar)."""
+    import time
+    cmd("pkill", "-x", prog)
+    for _ in range(30):
+        if not cmd("pgrep", "-x", prog):
+            break
+        time.sleep(0.1)
+    lanzar(prog)
+
+
+def luz_activa(s=None):
+    """Lo que de verdad muestra la pantalla: hyprsunset sin filtro (identity) = apagada."""
+    r = cmd("hyprctl", "hyprsunset", "identity", "get")
+    if r in ("true", "false"):
+        return r == "false"
+    import datetime as dt   # hyprsunset no está corriendo: según el horario
+    s = s or leer_sunset()
+    h = dt.datetime.now().hour
+    i, f = s["inicio"], s["fin"]
+    return (h >= i or h < f) if i > f else (i <= h < f)
+
+
+def poner_luz(on, temp):
+    import time
+    if not cmd("pgrep", "-x", "hyprsunset"):
+        lanzar("hyprsunset")
+    for _ in range(30):   # espera a que hyprsunset escuche
+        if cmd("hyprctl", "hyprsunset", "identity", "get") in ("true", "false"):
+            break
+        time.sleep(0.1)
+    if on:
+        cmd("hyprctl", "hyprsunset", "temperature", str(temp))
+    else:
+        cmd("hyprctl", "hyprsunset", "identity")
+    with open(LUZ_ESTADO, "w") as f:
+        f.write("on" if on else "off")
+
+
+# ---------- inactividad (hypridle)
+IDLE_DEF = {"atenuar": 240, "bloquear": 300, "apagar": 360, "suspender": 1800}
+
+
+LISTENER_RE = re.compile(r"(?ms)^[ \t]*listener\s*\{.*?^[ \t]*\}[ \t]*$")   # hasta la «}» sola (la del DPMS va dentro de la línea)
+APAGADO_RE = re.compile(r"(?m)(?:^#off# .*(?:\n|$))+")   # bloques que Ajustes apagó («Nunca»)
+IDLE_NUEVO = {
+    "atenuar": "listener {{\n    timeout = {}\n    on-timeout = brightnessctl -s set 10%\n    on-resume = brightnessctl -r\n}}\n",
+    "bloquear": "listener {{\n    timeout = {}\n    on-timeout = loginctl lock-session\n}}\n",
+    "apagar": "listener {{\n    timeout = {}\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({{action = \"off\"}})'\n"
+              "    on-resume = hyprctl dispatch 'hl.dsp.dpms({{action = \"on\"}})'\n}}\n",
+    "suspender": "listener {{\n    timeout = {}\n    on-timeout = systemctl suspend\n}}\n",
+}
+
+
+def tipo_idle(bloque):
+    if "brightnessctl" in bloque:
+        return "atenuar"
+    if "lock-session" in bloque or "hyprlock" in bloque:
+        return "bloquear"
+    if "dpms" in bloque:
+        return "apagar"
+    if "suspend" in bloque:
+        return "suspender"
+    return None
+
+
+def leer_idle():
+    """Segundos de cada acción (0 = nunca), de los bloques listener activos."""
+    t = {k: 0 for k in IDLE_DEF}
+    try:
+        txt = open(IDLE).read()
+    except OSError:
+        return dict(IDLE_DEF)
+    for bloque in LISTENER_RE.findall(txt):
+        m = re.search(r"timeout\s*=\s*(\d+)", bloque)
+        k = tipo_idle(bloque)
+        if m and k and not t[k]:
+            t[k] = int(m.group(1))
+    return t
+
+
+def guardar_idle(t):
+    """Cambia solo el timeout de cada bloque. «Nunca» comenta el bloque (#off#) para poder regresarlo
+    igual; el resto del archivo (general, otros listeners, comandos propios) no se toca."""
+    try:
+        txt = open(IDLE).read()
+    except OSError:
+        txt = ("general {\n    lock_cmd = pidof hyprlock || hyprlock --grace 600\n    before_sleep_cmd = loginctl lock-session\n"
+               "    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({action = \"on\"})'\n}\n")
+    hechos = set()
+    poner_t = lambda b, v: re.sub(r"(timeout\s*=\s*)\d+", lambda x: f"{x.group(1)}{v}", b, count=1)
+
+    def activo(m):
+        b = m.group(0)
+        k = tipo_idle(b)
+        if not k or k in hechos:
+            return b
+        hechos.add(k)
+        if t[k]:
+            return poner_t(b, t[k])
+        return "\n".join("#off# " + l for l in b.splitlines())
+    txt = LISTENER_RE.sub(activo, txt)
+
+    def apagado(m):
+        crudo = "\n".join(l[6:] for l in m.group(0).rstrip("\n").splitlines())
+        k = tipo_idle(crudo)
+        if k and t[k] and k not in hechos:
+            hechos.add(k)
+            return poner_t(crudo, t[k]) + "\n"
+        return m.group(0)
+    txt = APAGADO_RE.sub(apagado, txt)
+
+    for k, v in t.items():
+        if v and k not in hechos:
+            txt = txt.rstrip("\n") + "\n\n" + IDLE_NUEVO[k].format(v)
+    with open(IDLE, "w") as f:
+        f.write(txt)
+    reiniciar("hypridle")
+
+
+# ---------- sonido
+def volumen(objetivo):
+    out = cmd("wpctl", "get-volume", objetivo)   # "Volume: 0.45 [MUTED]"
+    m = re.search(r"([\d.]+)", out)
+    return (round(float(m.group(1)) * 100) if m else 0), "MUTED" in out
+
+
+def dispositivos(tipo):
+    """[(nombre, descripción)] de salidas (sinks) o entradas (sources sin monitores) y el predeterminado."""
+    try:
+        lista = json.loads(cmd("pactl", "-f", "json", "list", tipo) or "[]")
+    except ValueError:
+        lista = []
+    res = [(d["name"], d.get("description") or d["name"]) for d in lista
+           if not d["name"].endswith(".monitor")]
+    pred = cmd("pactl", "get-default-sink" if tipo == "sinks" else "get-default-source")
+    return res, pred
+
+
+# ---------- bluetooth
+def bt_estado():
+    info = cmd("bluetoothctl", "show")
+    if not info or "Controller" not in info:   # "No default controller available"
+        return None, []
+    encendido = "Powered: yes" in info
+    devs = []
+    for l in cmd("bluetoothctl", "devices", "Paired").splitlines():
+        p = l.split(" ", 2)
+        if len(p) == 3 and p[0] == "Device":
+            conectado = "Connected: yes" in cmd("bluetoothctl", "info", p[1])
+            devs.append({"mac": p[1], "nombre": p[2], "conectado": conectado})
+    return encendido, devs
+
+
+# ---------- sistema
+def info_sistema():
+    i = {}
+    try:
+        for l in open("/etc/os-release"):
+            if l.startswith("PRETTY_NAME="):
+                i["Sistema"] = l.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    i["Kernel"] = cmd("uname", "-r")
+    i["Equipo"] = (open("/sys/class/dmi/id/product_name").read().strip()
+                   if os.path.exists("/sys/class/dmi/id/product_name") else "")
+    try:
+        cpu = next(l for l in open("/proc/cpuinfo") if l.startswith("model name")).split(":", 1)[1].strip()
+        i["Procesador"] = re.sub(r"\s+w/.*", "", cpu)
+    except (OSError, StopIteration):
+        pass
+    gpus = [re.sub(r".*?: ", "", l).split(" (rev")[0] for l in cmd("lspci").splitlines()
+            if re.search(r"VGA|3D controller|Display controller", l)]
+    gpus = [re.sub(r"^(Advanced Micro Devices, Inc\. \[AMD/ATI\]|NVIDIA Corporation) ", "", g) for g in gpus]
+    i["Gráficos"] = "\n".join(gpus)
+    try:
+        kb = int(next(l for l in open("/proc/meminfo") if l.startswith("MemTotal")).split()[1])
+        i["Memoria"] = f"{kb / 1024 / 1024:.1f} GB"
+    except (OSError, StopIteration, ValueError):
+        pass
+    st = os.statvfs("/home")
+    libre, total = st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize
+    i["Disco (/home)"] = f"{libre / 1e9:.0f} GB libres de {total / 1e9:.0f} GB"
+    i["Encendido desde hace"] = cmd("uptime", "-p").removeprefix("up ").replace("hours", "horas").replace(
+        "hour", "hora").replace("minutes", "minutos").replace("minute", "minuto").replace("days", "días").replace(
+        "day", "día").replace("weeks", "semanas").replace("week", "semana")
+    return i
+
+
+ATAJOS = [
+    ("Abrir cosas", [
+        ("SUPER + Espacio", "Buscar y abrir apps"),
+        ("SUPER + Enter", "Terminal"),
+        ("SUPER + E", "Explorador de archivos"),
+        ("SUPER + B", "Navegador"),
+        ("SUPER + I", "Esta app de Ajustes"),
+        ("SUPER + V", "Historial del portapapeles"),
+        ("SUPER + punto", "Emojis"),
+        ("SUPER + CTRL + W", "Fondos de pantalla y colores"),
+        ("SUPER + N", "Centro de avisos"),
+    ]),
+    ("Ventanas", [
+        ("SUPER + Q", "Cerrar la ventana"),
+        ("SUPER + F", "Pantalla completa"),
+        ("SUPER + SHIFT + V", "Hacer flotante / regresar"),
+        ("SUPER + flechas", "Cambiar a la ventana de al lado"),
+        ("SUPER + arrastrar (clic izq.)", "Mover ventana con el mouse"),
+        ("SUPER + arrastrar (clic der.)", "Cambiar tamaño con el mouse"),
+    ]),
+    ("Escritorios", [
+        ("SUPER + 1 … 0", "Ir al escritorio 1 a 10"),
+        ("SUPER + SHIFT + 1 … 0", "Mandar la ventana a ese escritorio"),
+        ("SUPER + S", "Mostrar / ocultar el escritorio escondido"),
+        ("3 dedos en el touchpad", "Cambiar de escritorio"),
+    ]),
+    ("Capturas y grabación", [
+        ("Impr Pant  ·  SUPER + SHIFT + S", "Captura de una zona"),
+        ("SHIFT + Impr Pant", "Captura de toda la pantalla"),
+        ("SUPER + SHIFT + W", "Captura de una ventana"),
+        ("SUPER + SHIFT + A", "Capturar y dibujar encima"),
+        ("SUPER + SHIFT + G", "Grabar pantalla (otra vez = detener)"),
+        ("SUPER + ALT + G", "Grabar con micrófono"),
+        ("SUPER + SHIFT + C", "Copiar un color de la pantalla"),
+    ]),
+    ("Sistema", [
+        ("SUPER + L", "Bloquear"),
+        ("SUPER + M", "Cerrar sesión"),
+        ("SUPER + SHIFT + L", "Luz nocturna sí / no"),
+        ("SUPER + SHIFT + N", "No molestar sí / no"),
+        ("SUPER + SHIFT + M", "Sonidos de la interfaz sí / no"),
+        ("SUPER + SHIFT + R", "Reiniciar la barra"),
+    ]),
+]
+
+SECCIONES = [
+    ("red", "󰖩", "Wi‑Fi y red", "Conexión a internet: a qué red estás conectado y cómo cambiar de red."),
+    ("bluetooth", "󰂯", "Bluetooth", "Audífonos, bocinas, controles y otros aparatos inalámbricos."),
+    ("sonido", "󰕾", "Sonido", "Volumen, por dónde sale el sonido y qué micrófono se usa."),
+    ("pantalla", "󰃟", "Pantalla", "Brillo, luz nocturna (pantalla más cálida en la noche) y monitores."),
+    ("apariencia", "󰏘", "Apariencia", "Fondo de pantalla, colores, transparencia de ventanas y tema de las apps."),
+    ("entrada", "󰌌", "Teclado y mouse", "Qué tan rápido repiten las teclas, velocidad del mouse y gestos del touchpad."),
+    ("energia", "󰁹", "Energía y batería", "Modo de rendimiento, batería y qué pasa cuando no usas la compu."),
+    ("avisos", "󰂚", "Notificaciones", "No molestar y los sonidos de la interfaz."),
+    ("fecha", "󰥔", "Fecha y hora", "Reloj de 12 o 24 horas y zona horaria."),
+    ("atajos", "󰘳", "Atajos de teclado", "Las combinaciones de teclas para hacer las cosas rápido."),
+    ("sistema", "󰍹", "Sistema", "Datos de tu equipo, impresoras, discos, respaldos y actualizaciones."),
+]
+
+
+# ---------------------------------------------------------------- ventana
+def main():
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+
+    inicial = sys.argv[1] if len(sys.argv) > 1 else None
+
+    def etiqueta(texto, *clases, x=0.0, envolver=False):
+        l = Gtk.Label(label=texto, xalign=x)
+        if envolver:
+            l.set_wrap(True)
+            l.set_natural_wrap_mode(Gtk.NaturalWrapMode.WORD)
+        for c in clases:
+            l.add_css_class(c)
+        return l
+
+    def caja(vertical=True, esp=0, *clases):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=esp)
+        for c in clases:
+            b.add_css_class(c)
+        return b
+
+    def vaciar(b):
+        while (c := b.get_first_child()):
+            b.remove(c)
+
+    def boton(texto, al_clic, *clases):
+        b = Gtk.Button(label=texto, valign=Gtk.Align.CENTER)
+        for c in clases or ("secundario",):
+            b.add_css_class(c)
+        b.connect("clicked", lambda *_: al_clic())
+        return b
+
+    def en_hilo(fn, luego):
+        """fn() en segundo plano; luego(resultado) en la ventana."""
+        def hilo():
+            try:
+                r = fn()
+            except Exception as ex:
+                r = ex
+            GLib.idle_add(lambda: (luego(r), False)[1])
+        threading.Thread(target=hilo, daemon=True).start()
+
+    class Pagina:
+        """Una sección: título, explicación y grupos de opciones."""
+
+        def __init__(self, ident, titulo, explicacion):
+            self.raiz = caja(True, 0)
+            scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self.cuerpo = caja(True, 18, "pagina")
+            scroll.set_child(self.cuerpo)
+            self.raiz.append(scroll)
+            self.cuerpo.append(etiqueta(titulo, "pag-titulo"))
+            self.cuerpo.append(etiqueta(explicacion, "pag-desc", envolver=True))
+            self.contenido = caja(True, 18)
+            self.cuerpo.append(self.contenido)
+            self.ident = ident
+            self.bloqueo = False   # evita que pintar dispare los callbacks de los controles
+            self.gen = 0
+            self.cargando = False
+
+        def cargar(self, leer, pintar):
+            """leer() en segundo plano y pintar(r) aquí; si llega una respuesta vieja, se ignora."""
+            self.gen += 1
+            g = self.gen
+            self.cargando = True
+
+            def listo(r):
+                if g != self.gen:
+                    return
+                self.cargando = False
+                if not isinstance(r, Exception):
+                    pintar(r)
+            en_hilo(leer, listo)
+
+        def grupo(self, titulo=None):
+            g = caja(True, 0, "grupo")
+            if titulo:
+                self.contenido.append(etiqueta(titulo.upper(), "grupo-titulo"))
+            self.contenido.append(g)
+            return g
+
+        def fila(self, g, titulo, explicacion, control=None, ancho=False):
+            f = caja(ancho, 10 if ancho else 16, "fila")
+            textos = caja(True, 2)
+            textos.set_hexpand(True)
+            textos.set_valign(Gtk.Align.CENTER)
+            textos.append(etiqueta(titulo, "fila-titulo", envolver=True))
+            if explicacion:
+                textos.append(etiqueta(explicacion, "fila-desc", envolver=True))
+            f.append(textos)
+            if control is not None:
+                if not ancho:
+                    control.set_valign(Gtk.Align.CENTER)
+                f.append(control)
+            g.append(f)
+            return f
+
+        def interruptor(self, al_cambiar):
+            """al_cambiar(on) corre en segundo plano (no debe tocar la ventana). Después se vuelve a leer
+            el estado real, así el interruptor no miente si el comando falló."""
+            s = Gtk.Switch()
+
+            def cb(w, on):
+                if not self.bloqueo:
+                    en_hilo(lambda: al_cambiar(on), lambda r: self.mostrar())
+                return False
+            s.connect("state-set", cb)
+            return s
+
+        def deslizador(self, minimo, maximo, paso, al_soltar, formato=lambda v: f"{v:.0f}", ancho=220):
+            """Barra con su valor al lado. al_soltar(valor) se llama poco después de dejar de moverla."""
+            box = caja(False, 10)
+            esc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, minimo, maximo, paso)
+            esc.set_draw_value(False)
+            esc.set_size_request(ancho, -1)
+            val = etiqueta("", "valor", x=1.0)
+            val.set_width_chars(6)
+            box.append(esc)
+            box.append(val)
+            pend = {"id": 0}
+
+            def cambio(w):
+                val.set_text(formato(w.get_value()))
+                if self.bloqueo:
+                    return
+                if pend["id"]:
+                    GLib.source_remove(pend["id"])
+
+                def aplicar():
+                    pend["id"] = 0
+                    al_soltar(w.get_value())
+                    return False
+                pend["id"] = GLib.timeout_add(250, aplicar)
+            esc.connect("value-changed", cambio)
+            box.escala = esc
+
+            def poner(v):
+                if pend["id"]:   # un cambio aún sin aplicar: se aplica ya con el valor del usuario
+                    GLib.source_remove(pend["id"])
+                    pend["id"] = 0
+                    al_soltar(esc.get_value())
+                    return
+                self.bloqueo = True
+                esc.set_value(v)
+                val.set_text(formato(v))
+                self.bloqueo = False
+            box.poner = poner
+            return box
+
+        def opciones(self, textos, al_elegir):
+            """Botones segmentados (uno a la vez). Regresa (caja, poner(i))."""
+            box = caja(False, 0, "selector")
+            botones = []
+            for i, t in enumerate(textos):
+                b = Gtk.ToggleButton(label=t)
+                if botones:
+                    b.set_group(botones[0])
+                b.connect("toggled", lambda w, i=i: (w.get_active() and not self.bloqueo) and al_elegir(i))
+                box.append(b)
+                botones.append(b)
+
+            def poner(i):
+                self.bloqueo = True
+                if 0 <= i < len(botones):
+                    botones[i].set_active(True)
+                self.bloqueo = False
+            return box, poner
+
+        def lista(self, textos, al_elegir):
+            dd = Gtk.DropDown.new_from_strings(textos)
+            dd.connect("notify::selected", lambda w, _p: None if self.bloqueo else al_elegir(w.get_selected()))
+
+            def poner(i):
+                self.bloqueo = True
+                dd.set_selected(i)
+                self.bloqueo = False
+            return dd, poner
+
+        def nota(self, texto):
+            n = etiqueta(texto, "nota", envolver=True)
+            self.contenido.append(n)
+            return n
+
+        def mostrar(self):
+            """Se llama cada vez que se entra a la sección: lee el estado actual."""
+
+    # ============================================================ secciones
+    class Red(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo("Conexión")
+            self.sw = self.interruptor(lambda on: ok("nmcli", "radio", "wifi", "on" if on else "off"))
+            self.fila(g, "Wi‑Fi", "Apágalo para ahorrar batería o si solo usas cable.", self.sw)
+            self.estado = self.fila(g, "Conectado a", " ", etiqueta("…", "valor-grande"))
+            self.estado_val = self.estado.get_last_child()
+            self.estado_desc = self.estado.get_first_child().get_last_child()
+            g = self.grupo("Cambiar de red")
+            self.fila(g, "Elegir red Wi‑Fi", "Ver las redes cercanas, conectarte con contraseña u olvidar una red. "
+                      "Es el mismo panel que sale al dar clic en NET en la barra.",
+                      boton("Abrir panel de Wi‑Fi", lambda: lanzar(os.path.join(CODE4U, "red/red")), "primario"))
+            self.fila(g, "Opciones avanzadas", "IP fija, VPN, redes ocultas y editar conexiones guardadas.",
+                      boton("Abrir", lambda: lanzar("kitty", "-e", "nmtui")))
+
+        def mostrar(self):
+            def leer():
+                on = cmd("nmcli", "radio", "wifi") == "enabled"
+                act = cmd("nmcli", "-t", "--escape", "no", "-f", "TYPE,STATE,CONNECTION", "device")
+                con = [l.split(":", 2) for l in act.splitlines()]
+                con = [(t, c) for t, s, c in ((x + ["", "", ""])[:3] for x in con) if s == "connected" and t in ("wifi", "ethernet")]
+                ip = cmd("bash", "-c", "ip -4 route get 1.1.1.1 2>/dev/null | grep -oP 'src \\K[\\d.]+'")
+                return on, con, ip
+
+            def pintar(r):
+                on, con, ip = r
+                self.bloqueo = True
+                self.sw.set_active(on)
+                self.bloqueo = False
+                if con:
+                    t, c = con[0]
+                    self.estado_val.set_text(c)
+                    self.estado_desc.set_text(("Por Wi‑Fi" if t == "wifi" else "Por cable") + (f" · tu IP: {ip}" if ip else ""))
+                else:
+                    self.estado_val.set_text("Sin conexión")
+                    self.estado_desc.set_text("No hay internet. Elige una red abajo.")
+            self.cargar(leer, pintar)
+
+    class Bluetooth(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo()
+            self.sw = self.interruptor(lambda on: ok("bluetoothctl", "power", "on" if on else "off"))
+            self.fila(g, "Bluetooth", "Apágalo si no usas aparatos inalámbricos; ahorra batería.", self.sw)
+            self.contenido.append(etiqueta("TUS APARATOS", "grupo-titulo"))
+            self.devs = caja(True, 0, "grupo")
+            self.contenido.append(self.devs)
+            g = self.grupo("Agregar")
+            self.fila(g, "Conectar un aparato nuevo", "Pon el aparato en modo de emparejar (casi siempre dejando "
+                      "presionado su botón de encendido o de Bluetooth) y búscalo aquí.",
+                      boton("Buscar aparatos", lambda: lanzar(os.path.join(CODE4U, "bt/bt")), "primario"))
+
+        def mostrar(self):
+            def pintar(r):
+                on, devs = r
+                self.bloqueo = True
+                self.sw.set_active(bool(on))
+                self.sw.set_sensitive(on is not None)
+                self.bloqueo = False
+                vaciar(self.devs)
+                if on is None:
+                    self.devs.append(etiqueta("No se encontró Bluetooth en este equipo.", "vacio"))
+                    return
+                if not devs:
+                    self.devs.append(etiqueta("Aún no tienes aparatos emparejados.", "vacio"))
+                for d in devs:
+                    if d["conectado"]:
+                        b = boton("Desconectar", lambda m=d["mac"]: self.accion("disconnect", m))
+                    else:
+                        b = boton("Conectar", lambda m=d["mac"]: self.accion("connect", m))
+                        b.set_sensitive(bool(on))
+                    self.fila(self.devs, d["nombre"], "Conectado" if d["conectado"] else "Emparejado, no conectado", b)
+            self.cargar(bt_estado, pintar)
+
+        def accion(self, que, mac):
+            en_hilo(lambda: cmd("bluetoothctl", que, mac, timeout=20), lambda r: self.mostrar())
+
+    class Sonido(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo("Salida (bocinas o audífonos)")
+            self.vol = self.deslizador(0, 100, 1, lambda v: cmd("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v / 100:.2f}"),
+                                       lambda v: f"{v:.0f} %")
+            self.fila(g, "Volumen", "También con las teclas de volumen del teclado.", self.vol)
+            self.mute = self.interruptor(lambda on: ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0" if on else "1"))
+            self.fila(g, "Sonido activado", "Apágalo para silenciar todo sin mover el volumen.", self.mute)
+            self.salida_box = caja(False, 0)
+            self.fila(g, "Por dónde sale", "Elige bocinas de la laptop, monitor HDMI, audífonos…", self.salida_box)
+
+            g = self.grupo("Entrada (micrófono)")
+            self.mic = self.deslizador(0, 100, 1, lambda v: cmd("wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{v / 100:.2f}"),
+                                       lambda v: f"{v:.0f} %")
+            self.fila(g, "Volumen del micrófono", "Qué tan fuerte te escuchan los demás.", self.mic)
+            self.mic_on = self.interruptor(lambda on: ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0" if on else "1"))
+            self.fila(g, "Micrófono activado", "Apágalo para que nadie te escuche.", self.mic_on)
+            self.entrada_box = caja(False, 0)
+            self.fila(g, "Qué micrófono se usa", "", self.entrada_box)
+
+            g = self.grupo("Más")
+            self.fila(g, "Control de volumen por app", "Subir o bajar el volumen de cada programa por separado.",
+                      boton("Abrir", lambda: lanzar("pavucontrol")))
+
+        def combo(self, contenedor, tipo, devs, pred):
+            vaciar(contenedor)
+            if not devs:
+                contenedor.append(etiqueta("Ninguno", "valor"))
+                return
+
+            def elegir(i):
+                # al cambiar de aparato, el volumen y el silencio son los del nuevo: se vuelven a leer
+                en_hilo(lambda: cmd("pactl", "set-default-sink" if tipo == "sinks" else "set-default-source", devs[i][0]),
+                        lambda r: self.mostrar())
+            dd, poner = self.lista([d[1] for d in devs], elegir)
+            dd.set_size_request(260, -1)
+            poner(next((i for i, d in enumerate(devs) if d[0] == pred), 0))
+            contenedor.append(dd)
+
+        def mostrar(self):
+            def leer():
+                return (volumen("@DEFAULT_AUDIO_SINK@"), volumen("@DEFAULT_AUDIO_SOURCE@"),
+                        dispositivos("sinks"), dispositivos("sources"))
+
+            def pintar(r):
+                (v, m), (mv, mm), salidas, entradas = r
+                self.vol.poner(v)
+                self.mic.poner(mv)
+                self.bloqueo = True
+                self.mute.set_active(not m)
+                self.mic_on.set_active(not mm)
+                self.bloqueo = False
+                self.combo(self.salida_box, "sinks", *salidas)
+                self.combo(self.entrada_box, "sources", *entradas)
+            self.cargar(leer, pintar)
+
+    class Pantalla(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo("Brillo")
+            self.bri = self.deslizador(5, 100, 1, lambda v: cmd("brightnessctl", "-q", "set", f"{v:.0f}%"),
+                                       lambda v: f"{v:.0f} %")
+            self.fila(g, "Brillo de la laptop", "Solo la pantalla de la laptop; el monitor se ajusta con sus botones.", self.bri)
+
+            g = self.grupo("Luz nocturna")
+            self.luz = self.interruptor(lambda on: poner_luz(on, leer_sunset()["temp"]))
+            self.fila(g, "Encendida ahora", "Pone la pantalla más amarilla para cansar menos la vista de noche. "
+                      "Atajo: SUPER + SHIFT + L.", self.luz)
+            self.temp = self.deslizador(2500, 6000, 100, self.cambiar_temp, lambda v: f"{v:.0f} K")
+            self.fila(g, "Qué tan cálida", "Número más bajo = más amarilla. 4200 K es un punto medio.", self.temp)
+            horas = [f"{h}:00" for h in range(24)]
+            self.ini, self.p_ini = self.lista(horas, lambda i: self.cambiar_horario())
+            self.fin, self.p_fin = self.lista(horas, lambda i: self.cambiar_horario())
+            h = caja(False, 8)
+            h.append(etiqueta("de", "fila-desc"))
+            h.append(self.ini)
+            h.append(etiqueta("a", "fila-desc"))
+            h.append(self.fin)
+            self.fila(g, "Horario automático", "Se enciende y se apaga sola a estas horas.", h)
+
+            self.contenido.append(etiqueta("MONITORES", "grupo-titulo"))
+            self.mons = caja(True, 0, "grupo")
+            self.contenido.append(self.mons)
+            self.nota("La posición de los monitores se cambia en ~/.config/hypr/hyprland.lua (hl.monitor).")
+
+        def cambiar_temp(self, v):
+            encendida = self.luz.get_active()
+
+            def hacer():
+                s = leer_sunset()
+                s["temp"] = int(v)
+                guardar_sunset(s)
+                if encendida:
+                    poner_luz(True, int(v))
+            en_hilo(hacer, lambda r: None)
+
+        def cambiar_horario(self):
+            ini, fin = self.ini.get_selected(), self.fin.get_selected()
+
+            def hacer():
+                s = leer_sunset()
+                s["inicio"], s["fin"] = ini, fin
+                guardar_sunset(s)
+            en_hilo(hacer, lambda r: None)
+
+        def mostrar(self):
+            def leer():
+                try:
+                    b = int(cmd("brightnessctl", "g")) * 100 / max(1, int(cmd("brightnessctl", "m")))
+                except ValueError:
+                    b = 100
+                s = leer_sunset()
+                try:
+                    mons = json.loads(cmd("hyprctl", "monitors", "-j") or "[]")
+                except ValueError:
+                    mons = []
+                return b, s, luz_activa(s), mons
+
+            def pintar(r):
+                b, s, luz, mons = r
+                self.bri.poner(round(b))
+                self.temp.poner(s["temp"])
+                self.p_ini(s["inicio"])
+                self.p_fin(s["fin"])
+                self.bloqueo = True
+                self.luz.set_active(luz)
+                self.bloqueo = False
+                vaciar(self.mons)
+                for m in mons:
+                    nombre = "Pantalla de la laptop" if m["name"].startswith("eDP") else (
+                        f"{m.get('make', '')} {m.get('model', '')}".strip() or m["name"])
+                    desc = (f"{m['name']} · {m['width']}×{m['height']} a {m['refreshRate']:.0f} Hz · "
+                            f"escala {m['scale']:g}" + (" · principal" if m.get("focused") else ""))
+                    self.fila(self.mons, nombre, desc)
+            self.cargar(leer, pintar)
+
+    class Apariencia(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo("Fondo y colores")
+            self.fila(g, "Fondo de pantalla", "Elige un fondo (fijo o animado) para cada monitor. Los colores de la "
+                      "barra, menús y ventanas se toman del fondo. Atajo: SUPER + CTRL + W.",
+                      boton("Elegir fondo", lambda: lanzar(os.path.join(CODE4U, "wall/pick")), "primario"))
+            g = self.grupo("Barra de arriba")
+            self.tam = self.deslizador(80, 160, 5, lambda v: lanzar(os.path.join(CODE4U, "barra/tamano"), str(int(v))),
+                                       lambda v: f"{v:.0f} %")
+            self.fila(g, "Tamaño", "Alto, letras y espacios de la barra. 100 % = normal. Al cambiarlo, "
+                      "la barra se reinicia un momento.", self.tam)
+            g = self.grupo("Transparencia de ventanas")
+            self.vidrio = self.deslizador(20, 100, 1, lambda v: lanzar(os.path.join(CODE4U, "wall/vidrio"), str(int(v))),
+                                          lambda v: f"{v:.0f} %")
+            self.fila(g, "Opacidad", "100 % = ventanas sólidas. Menos = se ve más el fondo a través de la terminal, "
+                      "el explorador, Discord y Spotify.", self.vidrio)
+            self.blur = self.interruptor(lambda on: lanzar(os.path.join(CODE4U, "wall/vidrio"), "blur", "on" if on else "off"))
+            self.fila(g, "Desenfocar el fondo", "Difumina lo que se ve detrás de las ventanas; ayuda a leer.", self.blur)
+            g = self.grupo("Tema de las apps")
+            self.fila(g, "Apps GTK", "Tema, íconos, cursor y fuente de apps como el explorador o la calculadora.",
+                      boton("Abrir", lambda: lanzar("nwg-look")))
+            self.fila(g, "Apps Qt", "Lo mismo para apps hechas en Qt (por ejemplo, ONLYOFFICE o VLC).",
+                      boton("Abrir", lambda: lanzar("qt6ct")))
+
+        def mostrar(self):
+            v = {"opacidad": "42", "blur": "off"}
+            try:
+                for l in open(os.path.join(STATE, "vidrio")):
+                    k, _, x = l.strip().partition("=")
+                    v[k] = x
+            except OSError:
+                pass
+            self.vidrio.poner(int(v.get("opacidad", 42)))
+            try:
+                self.tam.poner(int(open(os.path.join(STATE, "barra-tamano")).read().strip()))
+            except (OSError, ValueError):
+                self.tam.poner(100)
+            self.bloqueo = True
+            self.blur.set_active(v.get("blur") == "on")
+            self.bloqueo = False
+
+    class Entrada(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo("Teclado")
+            self.retraso = self.deslizador(150, 800, 10, lambda v: self.poner("repeat_delay", int(v)), lambda v: f"{v:.0f} ms")
+            self.fila(g, "Espera antes de repetir", "Cuánto tienes que dejar presionada una tecla para que empiece "
+                      "a repetirse. Menos = más rápido.", self.retraso)
+            self.ritmo = self.deslizador(10, 60, 1, lambda v: self.poner("repeat_rate", int(v)), lambda v: f"{v:.0f} /s")
+            self.fila(g, "Velocidad de repetición", "Cuántas letras por segundo salen al dejar presionada una tecla.", self.ritmo)
+            prueba = Gtk.Entry(placeholder_text="Escribe aquí para probar")
+            self.fila(g, "Prueba", "", prueba)
+            self.fila(g, "Distribución", "Latinoamericano (latam).")
+            g = self.grupo("Mouse")
+            self.sens = self.deslizador(-1, 1, 0.05, lambda v: self.poner("sensitivity", round(v, 2)),
+                                        lambda v: "normal" if abs(v) < 0.01 else (f"+{v:.2f}" if v > 0 else f"{v:.2f}"))
+            self.fila(g, "Velocidad del puntero", "Qué tan rápido se mueve la flecha. 0 = normal.", self.sens)
+            g = self.grupo("Touchpad")
+            self.natural = self.interruptor(lambda on: self.poner("natural_scroll", on))
+            self.fila(g, "Desplazamiento natural", "Deslizar dos dedos hacia arriba baja la página, como en el celular.", self.natural)
+            self.tap = self.interruptor(lambda on: self.poner("tap_to_click", on))
+            self.fila(g, "Tocar para hacer clic", "Un toque ligero cuenta como clic, sin hundir el touchpad.", self.tap)
+            self.dwt = self.interruptor(lambda on: self.poner("disable_while_typing", on))
+            self.fila(g, "Ignorar el touchpad al escribir", "Evita clics por accidente con la palma de la mano.", self.dwt)
+            self.nota("Los cambios se aplican al instante y se guardan.")
+
+        def poner(self, k, v):
+            e = leer_entrada()
+            e[k] = v
+            guardar_entrada(e)
+
+        def mostrar(self):
+            e = leer_entrada()
+            self.retraso.poner(e["repeat_delay"])
+            self.ritmo.poner(e["repeat_rate"])
+            self.sens.poner(e["sensitivity"])
+            self.bloqueo = True
+            self.natural.set_active(e["natural_scroll"])
+            self.tap.set_active(e["tap_to_click"])
+            self.dwt.set_active(e["disable_while_typing"])
+            self.bloqueo = False
+
+    TIEMPOS = [(0, "Nunca"), (60, "1 minuto"), (120, "2 minutos"), (180, "3 minutos"), (240, "4 minutos"),
+               (300, "5 minutos"), (360, "6 minutos"), (600, "10 minutos"), (900, "15 minutos"),
+               (1800, "30 minutos"), (3600, "1 hora")]
+
+    class Energia(Pagina):
+        PERFILES = ["power-saver", "balanced", "performance"]
+
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo("Modo")
+            self.modo, self.p_modo = self.opciones(["Ahorro", "Equilibrado", "Rendimiento"],
+                                                   lambda i: cmd("powerprofilesctl", "set", self.PERFILES[i]))
+            self.fila(g, "Modo de energía", "Ahorro = más batería, menos velocidad. Rendimiento = para jugar o "
+                      "compilar; gasta más y calienta más.", self.modo)
+            g = self.grupo("Batería")
+            self.bat = self.fila(g, "Carga", " ", etiqueta("", "valor-grande"))
+            self.bat_val = self.bat.get_last_child()
+            self.bat_desc = self.bat.get_first_child().get_last_child()
+            self.fila(g, "Avisos", "Te avisa al 20 % y al 10 %; al 5 % se suspende sola para no perder tu trabajo.")
+
+            g = self.grupo("Cuando no usas la computadora")
+            self.idle = {}
+            for k, titulo, desc in [
+                ("atenuar", "Bajar el brillo después de", "La pantalla se oscurece un poco para avisarte."),
+                ("bloquear", "Bloquear después de", "Pide tu contraseña para volver."),
+                ("apagar", "Apagar la pantalla después de", "Se enciende al mover el mouse o tocar una tecla."),
+                ("suspender", "Suspender después de", "La compu se duerme; gasta casi nada de batería."),
+            ]:
+                dd, poner = self.lista([t[1] for t in TIEMPOS], lambda i, k=k: self.cambiar_idle(k, i))
+                self.idle[k] = poner
+                self.fila(g, titulo, desc, dd)
+            self.nota("Mientras ves un video o juegas en pantalla completa, normalmente no se bloquea.")
+
+        def cambiar_idle(self, k, i):
+            def hacer():
+                t = leer_idle()
+                t[k] = TIEMPOS[i][0]
+                guardar_idle(t)
+            en_hilo(hacer, lambda r: None)
+
+        def mostrar(self):
+            def leer():
+                return (cmd("powerprofilesctl", "get"),
+                        cmd("bash", "-c", "upower -i $(upower -e | grep -m1 BAT)"), leer_idle())
+
+            def pintar(r):
+                p, bat, t = r
+                if p in self.PERFILES:
+                    self.p_modo(self.PERFILES.index(p))
+                pct = re.search(r"percentage:\s*([\d.]+)%", bat)
+                est = re.search(r"state:\s*(\S+)", bat)
+                tiempo = re.search(r"time to (empty|full):\s*(.+)", bat)
+                if pct:
+                    self.bat_val.set_text(f"{float(pct.group(1)):.0f} %")
+                    txt = {"charging": "Cargando", "discharging": "Usando batería", "fully-charged": "Carga completa",
+                           "pending-charge": "Conectada, sin cargar"}.get(est.group(1) if est else "", "")
+                    if tiempo:
+                        tt = tiempo.group(2).replace("hours", "horas").replace("hour", "hora").replace("minutes", "minutos")
+                        txt += (" · se acaba en " if tiempo.group(1) == "empty" else " · se llena en ") + tt
+                    self.bat_desc.set_text(txt)
+                else:
+                    self.bat_val.set_text("—")
+                    self.bat_desc.set_text("No se encontró batería.")
+                segs = [x[0] for x in TIEMPOS]
+                for k, poner in self.idle.items():
+                    v = t.get(k, 0)
+                    poner(segs.index(v) if v in segs else min(range(len(segs)), key=lambda i: abs(segs[i] - v)))
+            self.cargar(leer, pintar)
+
+    class Avisos(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo()
+            self.dnd = self.interruptor(lambda on: ok("swaync-client", "-dn" if on else "-df"))
+            self.fila(g, "No molestar", "Las notificaciones no salen en pantalla; se guardan en el centro de avisos. "
+                      "Atajo: SUPER + SHIFT + N.", self.dnd)
+            self.sfx = self.interruptor(self.cambiar_sfx)
+            self.fila(g, "Sonidos de la interfaz", "Los sonidos al abrir el menú, bloquear, etc. "
+                      "No afecta el sonido de tus apps.", self.sfx)
+            self.fila(g, "Centro de avisos", "Ver las notificaciones anteriores. Atajo: SUPER + N.",
+                      boton("Abrir", lambda: lanzar("swaync-client", "-t", "-sw")))
+
+        def cambiar_sfx(self, on):
+            if on and os.path.exists(SFX_MUTE):
+                os.remove(SFX_MUTE)
+            elif not on:
+                open(SFX_MUTE, "a").close()
+
+        def mostrar(self):
+            self.bloqueo = True
+            self.dnd.set_active(cmd("swaync-client", "-D") == "true")
+            self.sfx.set_active(not os.path.exists(SFX_MUTE))
+            self.bloqueo = False
+
+    class Fecha(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            g = self.grupo("Reloj")
+            self.fmt, self.p_fmt = self.opciones(["12 h", "24 h"], lambda i: cmd(
+                os.path.join(CODE4U, "reloj/reloj"), "formato", "12" if i == 0 else "24"))
+            self.fila(g, "Formato de la hora", "12 h = 3:00 p. m.  ·  24 h = 15:00. En el calendario y las alarmas. También con clic derecho en la hora "
+                      "de la barra.", self.fmt)
+            g = self.grupo("Zona horaria")
+            self.zonas = [z for z in cmd("timedatectl", "list-timezones").splitlines() if z]
+            self.zona_dd = Gtk.DropDown.new_from_strings(self.zonas or ["America/Mexico_City"])
+            self.zona_dd.set_enable_search(True)
+            if hasattr(self.zona_dd, "set_search_match_mode"):
+                self.zona_dd.set_search_match_mode(Gtk.StringFilterMatchMode.SUBSTRING)
+            self.zona_dd.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+            self.zona_dd.set_size_request(260, -1)
+            self.zona_dd.connect("notify::selected", self.cambiar_zona)
+            self.fila(g, "Zona", "Te pedirá tu contraseña. Escribe en la lista para buscar (por ejemplo «Mexico»).",
+                      self.zona_dd)
+            self.ntp = self.fila(g, "Hora automática", " ", etiqueta("", "valor"))
+            self.ntp_val = self.ntp.get_last_child()
+            self.ntp_desc = self.ntp.get_first_child().get_last_child()
+            self.ahora = etiqueta("", "pag-desc")
+            self.contenido.append(self.ahora)
+
+        def cambiar_zona(self, dd, _p):
+            if self.bloqueo or not self.zonas:
+                return
+            z = self.zonas[dd.get_selected()]
+            en_hilo(lambda: ok("timedatectl", "set-timezone", z, timeout=120), lambda r: self.mostrar())
+
+        def mostrar(self):
+            import datetime as dt
+            try:
+                f12 = open(os.path.join(STATE, "reloj-formato")).read().strip() == "12"
+            except OSError:
+                f12 = False
+            self.p_fmt(0 if f12 else 1)
+            info = dict(l.split("=", 1) for l in cmd("timedatectl", "show").splitlines() if "=" in l)
+            z = info.get("Timezone", "")
+            if z in self.zonas:
+                self.bloqueo = True
+                self.zona_dd.set_selected(self.zonas.index(z))
+                self.bloqueo = False
+            sync = info.get("NTPSynchronized") == "yes"
+            self.ntp_val.set_text("Sí" if sync else "No")
+            self.ntp_desc.set_text("La hora se ajusta sola por internet." if sync else
+                                   "La hora no está sincronizada; revisa tu conexión.")
+            n = dt.datetime.now()
+            self.ahora.set_text(f"Ahora: {n:%d/%m/%Y} · {n:%H:%M}")
+
+    class Atajos(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            self.nota("SUPER es la tecla de Windows.")
+            for titulo, filas in ATAJOS:
+                g = self.grupo(titulo)
+                for tecla, que in filas:
+                    self.fila(g, que, None, etiqueta(tecla, "tecla"))
+
+    class Sistema(Pagina):
+        def __init__(self, *a):
+            super().__init__(*a)
+            self.contenido.append(etiqueta("TU EQUIPO", "grupo-titulo"))
+            self.info = caja(True, 0, "grupo")
+            self.contenido.append(self.info)
+            g = self.grupo("Herramientas")
+            self.fila(g, "Actualizar el sistema", "Instala las actualizaciones de Arch y de AUR. "
+                      "Te pedirá tu contraseña.",
+                      boton("Actualizar", lambda: en_terminal("yay -Syu"), "primario"))
+            self.fila(g, "Respaldos (Timeshift)", "Regresar el sistema a como estaba otro día si algo se rompe. "
+                      "No incluye tus archivos personales.", boton("Abrir", lambda: lanzar("timeshift-launcher")))
+            self.fila(g, "Impresoras", "Agregar o quitar impresoras y ver la cola de impresión.",
+                      boton("Abrir", lambda: lanzar("system-config-printer")))
+            self.fila(g, "Discos", "Ver discos y memorias USB, formatearlas o revisar su salud.",
+                      boton("Abrir", lambda: lanzar("gnome-disks")))
+            self.fila(g, "Monitor del sistema", "Qué programas usan más procesador y memoria; cerrar uno trabado.",
+                      boton("Abrir", lambda: lanzar("kitty", "-e", "btop")))
+
+        def mostrar(self):
+            def pintar(i):
+                vaciar(self.info)
+                for k, v in i.items():
+                    if v:
+                        f = self.fila(self.info, k, None, etiqueta(v, "valor", x=1.0))
+                        f.get_last_child().set_selectable(True)
+            self.cargar(info_sistema, pintar)
+
+    CLASES = {"red": Red, "bluetooth": Bluetooth, "sonido": Sonido, "pantalla": Pantalla, "apariencia": Apariencia,
+              "entrada": Entrada, "energia": Energia, "avisos": Avisos, "fecha": Fecha, "atajos": Atajos,
+              "sistema": Sistema}
+
+    # ============================================================ armado
+    def armar(app):
+        ventanas = app.get_windows()
+        if ventanas:
+            ventanas[0].present()
+            return
+        css = Gtk.CssProvider()
+        css.load_from_path(os.path.join(HERE, "ajustes.css"))
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+        win = Gtk.ApplicationWindow(application=app, title="Ajustes")
+        win.set_default_size(980, 680)
+        win.add_css_class("ajustes")
+        raiz = caja(False, 0)
+        win.set_child(raiz)
+
+        lado = caja(True, 8, "lado")
+        lado.append(etiqueta("AJUSTES", "marca"))
+        buscar = Gtk.SearchEntry(placeholder_text="Buscar…")
+        lado.append(buscar)
+        menu = Gtk.ListBox()
+        menu.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        menu.add_css_class("menu")
+        scroll_menu = Gtk.ScrolledWindow(vexpand=True)
+        scroll_menu.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll_menu.set_child(menu)
+        lado.append(scroll_menu)
+        raiz.append(lado)
+
+        pila = Gtk.Stack()
+        pila.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        pila.set_transition_duration(120)
+        pila.set_hexpand(True)
+        raiz.append(pila)
+
+        paginas = {}
+        filas = []
+        for ident, icono, titulo, desc in SECCIONES:
+            fila = Gtk.ListBoxRow()
+            fila.ident = ident
+            fila.busqueda = f"{titulo} {desc}".lower()
+            b = caja(False, 12)
+            b.append(etiqueta(icono, "icono"))
+            b.append(etiqueta(titulo, "menu-txt"))
+            fila.set_child(b)
+            menu.append(fila)
+            filas.append(fila)
+
+        def pagina(ident):
+            if ident not in paginas:
+                _, _, titulo, desc = next(s for s in SECCIONES if s[0] == ident)
+                p = CLASES[ident](ident, titulo, desc)
+                paginas[ident] = p
+                pila.add_named(p.raiz, ident)
+            return paginas[ident]
+
+        def elegir(_lb, fila):
+            if fila is None:
+                return
+            p = pagina(fila.ident)
+            pila.set_visible_child_name(fila.ident)
+            p.mostrar()
+        menu.connect("row-selected", elegir)
+
+        def sin_acentos(t):
+            return t.translate(str.maketrans("áéíóúüñ", "aeiouun"))
+
+        def filtrar(*_):
+            q = sin_acentos(buscar.get_text().lower().strip())
+            menu.set_filter_func(lambda f: not q or q in sin_acentos(f.busqueda))
+        buscar.connect("search-changed", filtrar)
+
+        def ir_primera(*_):
+            for f in filas:
+                if f.get_child_visible() and f.get_mapped():
+                    menu.select_row(f)
+                    return
+        buscar.connect("activate", ir_primera)
+
+        # refresca la sección visible cada 3 s (batería, volumen cambiado con teclas, etc.)
+        def latido():
+            f = menu.get_selected_row()
+            if f and win.is_active() and f.ident in ("energia", "red", "bluetooth") and not paginas[f.ident].cargando:
+                paginas[f.ident].mostrar()
+            return True
+        GLib.timeout_add_seconds(5, latido)
+
+        tecla = Gtk.EventControllerKey()
+        tecla.connect("key-pressed", lambda c, k, *_: (win.close(), True)[1] if k == Gdk.KEY_Escape and not
+                      buscar.has_focus() else False)
+        win.add_controller(tecla)
+
+        primera = next((f for f in filas if f.ident == inicial), filas[0])
+        menu.select_row(primera)
+        win.present()
+
+    app = Gtk.Application(application_id="org.code4u.ajustes")
+    app.connect("activate", armar)
+    app.run([])
+
+
+if __name__ == "__main__":
+    main()

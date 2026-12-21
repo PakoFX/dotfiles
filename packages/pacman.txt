@@ -4,6 +4,13 @@ base-devel
 bat
 bluez
 bluez-utils
+bluez-obex
+blueman
+timeshift
+gnome-disk-utility
+kdeconnect
+scrcpy
+zenity
 brightnessctl
 btop
 btrfs-progs

@@ -78,10 +78,16 @@ hl.on("hyprland.start", function()
     -- greetd entra solo (autologin): la sesión arranca bloqueada con el boarding pass
     hl.exec_cmd("pidof hyprlock || hyprlock --immediate-render --no-fade-in")
     hl.exec_cmd("~/.config/code4u/wall/start")   -- fondo animado (mpvpaper) o estático (hyprpaper)
-    hl.exec_cmd("waybar")
+    hl.exec_cmd("~/.config/code4u/barra/tamano arrancar")   -- waybar con el tamaño de Ajustes → Apariencia
     hl.exec_cmd("command -v swaync >/dev/null && swaync || mako")   -- avisos tipo boleto
     hl.exec_cmd("hypridle")
     hl.exec_cmd("hyprsunset")   -- luz nocturna automática (~/.config/hypr/hyprsunset.conf)
+    -- paneles de la barra cargados en segundo plano para que abran al instante (~60 MB cada uno, 0 % CPU en reposo)
+    hl.exec_cmd("~/.config/code4u/reloj/reloj servicio")   -- calendario y alarmas
+    hl.exec_cmd("~/.config/code4u/red/red servicio")       -- red
+    hl.exec_cmd("~/.config/code4u/bt/bt servicio")         -- Bluetooth (también acepta emparejamientos y archivos)
+    hl.exec_cmd("kdeconnectd")                             -- KDE Connect: notificaciones, archivos y batería del cel
+    hl.exec_cmd("~/.config/code4u/cel/cel servicio")       -- panel CEL
     hl.exec_cmd("udiskie --automount --notify --tray")   -- monta USBs solito
     hl.exec_cmd("~/.config/code4u/sfx/usbwatch")
     hl.exec_cmd("command -v cliphist >/dev/null && wl-paste --type text --watch cliphist store")
@@ -182,16 +188,42 @@ hl.config({
 ---------------
 ---- INPUT ----
 ---------------
+-- Teclado, mouse y touchpad: se cambian desde la app Ajustes (~/.config/code4u/ajustes/ajustes),
+-- que los guarda en ~/.local/state/code4u/entrada (clave=valor). Aquí van los valores por defecto.
+local E = {
+    repeat_delay = 250,   -- ms antes de empezar a repetir (default 600, se sentía lento)
+    repeat_rate  = 40,    -- repeticiones por segundo (default 25)
+    sensitivity  = 0,     -- velocidad del mouse, -1 a 1
+    natural_scroll = true,   -- touchpad: deslizar como en el celular
+    tap_to_click   = true,   -- touchpad: tocar = clic
+    disable_while_typing = true,
+}
+do
+    local dir = os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")
+    local f = io.open(dir .. "/code4u/entrada", "r")
+    if f then
+        for line in f:lines() do
+            local k, v = line:match("^([%w_]+)=(.*)$")
+            if k and E[k] ~= nil then
+                if type(E[k]) == "boolean" then E[k] = (v == "true") else E[k] = tonumber(v) or E[k] end
+            end
+        end
+        f:close()
+    end
+end
+
 hl.config({
     input = {
         kb_layout    = "latam",
         kb_options   = "",
-        repeat_delay = 250,   -- ms antes de empezar a repetir (default 600, se sentía lento)
-        repeat_rate  = 40,    -- repeticiones por segundo (default 25)
+        repeat_delay = E.repeat_delay,
+        repeat_rate  = E.repeat_rate,
         follow_mouse = 1,
-        sensitivity  = 0,
+        sensitivity  = E.sensitivity,
         touchpad = {
-            natural_scroll = true,
+            natural_scroll       = E.natural_scroll,
+            tap_to_click         = E.tap_to_click,
+            disable_while_typing = E.disable_while_typing,
         },
     },
 })
@@ -212,6 +244,7 @@ hl.bind(mainMod .. " + M",      hl.dsp.exec_cmd("command -v hyprshutdown >/dev/n
 hl.bind(mainMod .. " + E",      hl.dsp.exec_cmd(fileManager))
 hl.bind(mainMod .. " + B",      hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + V",      hl.dsp.exec_cmd("~/.config/code4u/clip"))          -- historial del portapapeles
+hl.bind(mainMod .. " + I",      hl.dsp.exec_cmd("~/.config/code4u/ajustes/ajustes"))   -- app de Ajustes
 hl.bind(mainMod .. " + CTRL + W", hl.dsp.exec_cmd("~/.config/code4u/wall/pick"))     -- selector de fondos (también como app "Fondos de pantalla")
 hl.bind(mainMod .. " + SHIFT + V", hl.dsp.window.float({ action = "toggle" }))  -- ventana flotante
 hl.bind(mainMod .. " + F",      hl.dsp.window.fullscreen())
@@ -225,7 +258,7 @@ hl.bind("SUPER + SUPER_L", hl.dsp.exec_cmd("pkill -x rofi || (" .. sfx .. " laun
 hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exec_cmd("~/.config/code4u/sfx/toggle"))
 hl.bind(mainMod .. " + P",      hl.dsp.window.pseudo())
 hl.bind(mainMod .. " + J",      hl.dsp.layout("togglesplit"))
-hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("pkill waybar; waybar"))
+hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("~/.config/code4u/barra/tamano arrancar"))
 hl.bind(mainMod .. " + N",      hl.dsp.exec_cmd("swaync-client -t -sw"))   -- centro de avisos
 hl.bind(mainMod .. " + SHIFT + N", hl.dsp.exec_cmd("swaync-client -d -sw"))  -- no molestar
 
@@ -296,6 +329,14 @@ hl.window_rule({
 
 -- Ventanitas utilitarias flotando al centro
 hl.window_rule({
+    name  = "ajustes",
+    match = { class = "^(org.code4u.ajustes)$" },
+    float = true,
+    center = true,
+    size  = "1000 700",
+})
+
+hl.window_rule({
     name  = "float-utils",
     match = { class = "^(pavucontrol|org.pulseaudio.pavucontrol|nm-connection-editor|blueman-manager)$" },
     float = true,
@@ -310,6 +351,7 @@ hl.layer_rule({ name = "nl-swaync",   match = { namespace = "^swaync-control-cen
 -- slurp (selección de capturas): sin animación al cerrar, si no el borde magenta sale en la foto
 hl.layer_rule({ name = "nl-slurp",    match = { namespace = "^selection$" },     no_anim = true })
 hl.layer_rule({ name = "nl-bar",      match = { namespace = "^waybar$" },        animation = "slide top" })
+hl.layer_rule({ name = "nl-paneles",  match = { namespace = "^code4u-(reloj|red|bt|cel)$" }, animation = "slide top" }) -- calendario, alarmas, red, Bluetooth y CEL bajan desde la barra
 
 -- Discord (Vesktop) vive en la parada 03 · CHAT
 hl.window_rule({

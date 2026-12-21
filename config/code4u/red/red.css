@@ -1,0 +1,66 @@
+/* Panel de red de la barra. Colores de la paleta CODE4U: `wall/theme`
+   los cambia por los del fondo (plantilla en ~/dotfiles/.plantillas-tema). */
+window.red { background: transparent; }
+
+.tarjeta {
+  background: #0d0f24;
+  border: 1px solid #2a2f5e;
+  border-radius: 14px;
+  padding: 16px 18px 18px;
+  color: #f2ead8;
+  font-family: "Titillium Web", sans-serif;
+  font-size: 14px;
+  min-width: 360px;
+}
+
+.titulo { font-size: 11px; font-weight: 900; letter-spacing: 2px; color: #aab4f2; }
+.mini-titulo { font-size: 10px; font-weight: 900; letter-spacing: 2px; color: #e33a8e; }
+.sub { font-size: 12px; color: #aab4f2; }
+.vacio { color: #aab4f2; padding: 14px 6px; }
+.aviso { font-size: 12px; color: #e33a8e; background: #161a40; border-radius: 8px; padding: 6px 10px; }
+.aviso.ok { color: #f2ead8; }
+
+.conectada { background: #161a40; border-radius: 10px; padding: 10px 12px 10px 14px; box-shadow: inset 3px 0 #e33a8e; }
+.nombre-grande { font-size: 18px; font-weight: 700; }
+.nombre { font-weight: 600; }
+
+.barras { font-family: "JetBrainsMono Nerd Font"; font-size: 11px; letter-spacing: 1px; }
+.barras.fuerte { color: #e33a8e; }
+.barras.debil { color: #aab4f2; }
+.candado { font-family: "JetBrainsMono Nerd Font"; color: #aab4f2; font-size: 13px; }
+
+.fila { border-radius: 10px; }
+button.red-btn {
+  background: transparent; border: none; box-shadow: none; color: #f2ead8;
+  border-radius: 10px; padding: 6px 10px;
+}
+button.red-btn:hover { background: #161a40; }
+.form { background: #161a40; border-radius: 10px; padding: 10px; margin: 0 4px 4px; }
+
+entry, passwordentry {
+  background: #0d0f24; border: 1px solid transparent; border-radius: 10px; box-shadow: none;
+  color: #f2ead8; min-height: 36px; padding: 0 12px;
+}
+passwordentry > text { background: transparent; }
+entry:focus-within, passwordentry:focus-within { border-color: #6b79d6; outline: none; }
+
+button.primario {
+  background: #e33a8e; color: #0d0f24; border: none; box-shadow: none;
+  border-radius: 10px; min-height: 36px; font-weight: 700;
+}
+button.primario:hover { background: #ff7cbd; }
+button.primario:disabled { background: #22264f; color: #2a2f5e; }
+button.secundario {
+  background: #161a40; color: #f2ead8; border: none; box-shadow: none; border-radius: 10px;
+  padding: 4px 14px; font-weight: 600; min-height: 32px;
+}
+button.secundario:hover { background: #22264f; }
+.form button.secundario { background: #0d0f24; }
+button.icono { background: transparent; border: none; box-shadow: none; color: #aab4f2; min-width: 32px; min-height: 32px; border-radius: 8px; }
+button.icono:hover { color: #f2ead8; background: #22264f; }
+button.quitar:hover { color: #e33a8e; }
+
+switch { background: #22264f; border: none; border-radius: 14px; }
+switch:checked { background: #e33a8e; }
+switch > slider { background: #f2ead8; border: none; box-shadow: none; border-radius: 12px; }
+spinner { color: #aab4f2; }

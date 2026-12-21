@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+# Panel de red de la barra (clic en NET). Abre/cierra con el mismo comando.
+#   red          → panel: Wi-Fi encendido/apagado, red actual, redes cercanas, conectar con contraseña, olvidar
+#   red servicio → se queda cargado en segundo plano (lo arranca Hyprland) para que el panel abra al
+#                  instante: `red` solo le manda una señal (SIGUSR1) para abrirlo o cerrarlo
+#   red avanzado → nmtui en kitty (VPN, IP fija, redes ocultas…)
+# Usa NetworkManager (nmcli). Colores en red.css (plantilla en ~/dotfiles/.plantillas-tema).
+import os, signal, subprocess, sys, threading, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+PIDF = os.path.join(RUN, "code4u-red-servicio.pid")
+LOCK = os.path.join(RUN, "code4u-red-servicio.lock")
+BARRAS = ["▮▯▯▯", "▮▮▯▯", "▮▮▮▯", "▮▮▮▮"]
+
+
+# ---------------------------------------------------------------- nmcli
+def nm(*args, timeout=30):
+    r = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout,
+                       env={**os.environ, "LC_ALL": "C"})
+    return r.returncode, r.stdout, (r.stderr or r.stdout).strip()
+
+
+def campos(linea):
+    """Separa una línea de `nmcli -t` respetando los '\\:' escapados."""
+    out, cur, esc = [], "", False
+    for ch in linea:
+        if esc:
+            cur += ch
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return out
+
+
+def estado(rescan=False):
+    """Todo lo que pinta el panel, en un dict."""
+    e = {"wifi_on": False, "disp": None, "actual": None, "ip": "", "redes": [], "guardadas": {}, "cable": None}
+    _, out, _ = nm("radio", "wifi")
+    e["wifi_on"] = out.strip() == "enabled"
+    _, out, _ = nm("-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device")
+    for l in out.splitlines():
+        d, t, s, c = (campos(l) + ["", "", "", ""])[:4]
+        if t == "wifi" and not e["disp"]:
+            e["disp"] = d
+        if t == "ethernet" and s == "connected":
+            e["cable"] = {"disp": d, "nombre": c}
+    _, out, _ = nm("-t", "-f", "NAME,UUID,TYPE", "connection", "show")
+    for l in out.splitlines():
+        n, u, t = (campos(l) + ["", "", ""])[:3]
+        if t == "802-11-wireless":
+            e["guardadas"][n] = u
+    if e["wifi_on"] and e["disp"]:
+        _, out, _ = nm("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                       "--rescan", "yes" if rescan else "auto", timeout=40)
+        vistas = {}
+        for l in out.splitlines():
+            uso, ssid, sen, seg = (campos(l) + ["", "", "", ""])[:4]
+            if not ssid:
+                continue   # redes ocultas: desde Avanzado
+            r = {"ssid": ssid, "senal": int(sen or 0), "segura": seg not in ("", "--"), "en_uso": uso == "*"}
+            v = vistas.get(ssid)
+            if not v or r["en_uso"] or (r["senal"] > v["senal"] and not v["en_uso"]):
+                vistas[ssid] = r
+        redes = sorted(vistas.values(), key=lambda r: (not r["en_uso"], r["ssid"] not in e["guardadas"], -r["senal"]))
+        e["redes"] = redes
+        e["actual"] = next((r for r in redes if r["en_uso"]), None)
+        if e["actual"]:
+            _, out, _ = nm("-g", "IP4.ADDRESS", "device", "show", e["disp"])
+            e["ip"] = out.strip().split("|")[0].split("/")[0]
+    return e
+
+
+def mensaje_error(err):
+    t = err.lower()
+    if "secrets were required" in t or "802-1x" in t or "psk" in t and "invalid" in t:
+        return "La contraseña no es correcta."
+    if "no network with ssid" in t:
+        return "Esa red ya no está al alcance."
+    if "timeout" in t or "timed out" in t:
+        return "La red no respondió. Acércate al módem o intenta otra vez."
+    return "No se pudo conectar: " + err.splitlines()[-1].removeprefix("Error: ")[:120]
+
+
+# ---------------------------------------------------------------- ventana
+def pid_servicio():
+    """PID del servicio si de verdad es este script en modo servicio (no otro proceso que reusó el PID)."""
+    try:
+        pid = int(open(PIDF).read())
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().split(b"\0")
+    except (OSError, ValueError):
+        return None
+    yo = os.path.realpath(__file__)
+    if b"servicio" in args and any(os.path.realpath(a.decode(errors="ignore")) == yo for a in args if a):
+        return pid
+    return None
+
+
+def pedir():
+    """Clic en NET: el servicio ya cargado abre o cierra el panel. Si no está corriendo, se arranca
+    (con el panel ya abierto) y se queda para los siguientes clics."""
+    pid = pid_servicio()
+    if pid:
+        try:
+            os.kill(pid, signal.SIGUSR1)
+            return
+        except OSError:
+            pass
+    subprocess.Popen([os.path.realpath(__file__), "servicio", "abrir"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def servicio(abrir=False):
+    lib = "/usr/lib/libgtk4-layer-shell.so"
+    if os.path.exists(lib) and lib not in os.environ.get("LD_PRELOAD", ""):
+        os.environ["LD_PRELOAD"] = (lib + " " + os.environ.get("LD_PRELOAD", "")).strip()
+        os.execv(sys.executable, [sys.executable, os.path.realpath(__file__)] + sys.argv[1:])
+
+    # uno solo: el candado se queda tomado mientras el servicio viva. Si otro lo tiene, se le pasa
+    # el pedido (cuando ya publicó su PID) y este se va.
+    import fcntl
+    candado = open(LOCK, "w")
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        for _ in range(50):
+            pid = pid_servicio()
+            if pid:
+                if abrir:
+                    os.kill(pid, signal.SIGUSR1)
+                break
+            time.sleep(0.05)
+        return
+    # hasta que esté el manejador, la señal no debe matarlo
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell as Layer
+
+    css = Gtk.CssProvider()
+    css.load_from_path(os.path.join(HERE, "red.css"))
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def etiqueta(texto, *clases, x=0.0):
+        l = Gtk.Label(label=texto, xalign=x)
+        if {"nombre", "nombre-grande", "sub"} & set(clases):
+            l.set_ellipsize(3)  # Pango.EllipsizeMode.END: nombres de red largos
+        for c in clases:
+            l.add_css_class(c)
+        return l
+
+    def caja(vertical=True, esp=0, *clases):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=esp)
+        for c in clases:
+            b.add_css_class(c)
+        return b
+
+    def vaciar(b):
+        while (c := b.get_first_child()):
+            b.remove(c)
+
+    def barras(senal):
+        return BARRAS[min(3, senal // 25)]
+
+    # abrir/cerrar: cada vez se arma una ventana nueva (con datos frescos) y al cerrar se destruye
+    panel = {"win": None}   # «actual» ya es la caja de la red conectada dentro de armar
+    ultimo = {"e": None}   # lo último que se leyó: se muestra al abrir mientras nmcli busca de nuevo
+
+    def cerrar(*_):
+        if panel["win"]:
+            panel["win"].destroy()
+        panel["win"] = None
+        return False
+
+    def alternar(*_):
+        # siempre devuelve True: es el manejador de la señal y GLib lo quitaría con False o con un error
+        try:
+            if panel["win"]:
+                cerrar()
+            else:
+                panel["win"] = armar(app)
+        except Exception as e:
+            print(f"red: no se pudo abrir el panel: {e}", file=sys.stderr)
+        return True
+
+    def armar(app):
+        win = Gtk.ApplicationWindow(application=app)
+        win.add_css_class("red")
+        Layer.init_for_window(win)
+        Layer.set_namespace(win, "code4u-red")
+        Layer.set_layer(win, Layer.Layer.TOP)
+        # la capa cubre toda la pantalla (transparente, debajo de la barra) y la tarjeta va arriba a la
+        # derecha: así un clic fuera de la tarjeta la cierra, y pasar el mouse sobre otra ventana no le quita el foco
+        for borde in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_anchor(win, borde, True)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.EXCLUSIVE)
+
+        tarjeta = caja(True, 12, "tarjeta")
+        tarjeta.set_halign(Gtk.Align.END)
+        tarjeta.set_valign(Gtk.Align.START)
+        tarjeta.set_margin_top(8)
+        tarjeta.set_margin_end(12)
+        win.set_child(tarjeta)
+
+        # encabezado: título + recargar + interruptor Wi-Fi
+        cab = caja(False, 8)
+        cab.append(etiqueta("WI-FI", "titulo"))
+        relleno = Gtk.Box(hexpand=True)
+        cab.append(relleno)
+        girando = Gtk.Spinner()
+        cab.append(girando)
+        recargar = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Buscar redes")
+        recargar.add_css_class("icono")
+        cab.append(recargar)
+        sw = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text="Encender o apagar el Wi-Fi")
+        cab.append(sw)
+        tarjeta.append(cab)
+
+        actual = caja(True, 0)
+        tarjeta.append(actual)
+        aviso = etiqueta("", "aviso")
+        aviso.set_wrap(True)
+        aviso.set_visible(False)
+        tarjeta.append(aviso)
+
+        tarjeta.append(etiqueta("REDES CERCANAS", "titulo"))
+        lista = caja(True, 4)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(360)
+        scroll.set_child(lista)
+        tarjeta.append(scroll)
+
+        pie = caja(False, 8)
+        avanzado = Gtk.Button(label="Opciones avanzadas")
+        avanzado.add_css_class("secundario")
+        avanzado.set_hexpand(True)
+        pie.append(avanzado)
+        tarjeta.append(pie)
+
+        st = {"e": None, "abierta": None, "ocupado": False, "sw_bloq": False}
+
+        def avisar(texto, error=True):
+            aviso.set_text(texto)
+            aviso.set_visible(bool(texto))
+            aviso.remove_css_class("ok")
+            if not error:
+                aviso.add_css_class("ok")
+
+        def trabajar(fn, luego, *args):
+            """Corre fn(*args) en un hilo y luego(resultado) en GTK."""
+            st["ocupado"] = True
+            girando.start()
+            recargar.set_sensitive(False)
+
+            def hilo():
+                try:
+                    res = fn(*args)
+                except Exception as ex:   # nmcli colgado, etc.
+                    res = ex
+                GLib.idle_add(lambda: (fin(res), False)[1])
+
+            def fin(res):
+                if panel["win"] is not win:   # el panel se cerró mientras nmcli trabajaba
+                    return
+                st["ocupado"] = False
+                girando.stop()
+                recargar.set_sensitive(True)
+                luego(res)
+            threading.Thread(target=hilo, daemon=True).start()
+
+        def refrescar(rescan=False):
+            trabajar(estado, pintar, rescan)
+
+        def pintar(e):
+            if isinstance(e, Exception):
+                avisar("No se pudo leer la red: " + str(e))
+                return
+            st["e"] = ultimo["e"] = e
+            st["sw_bloq"] = True
+            sw.set_active(e["wifi_on"])
+            st["sw_bloq"] = False
+
+            vaciar(actual)
+            if e["actual"]:
+                r = e["actual"]
+                fila = caja(False, 12, "conectada")
+                txt = caja(True, 0)
+                txt.set_hexpand(True)
+                txt.append(etiqueta("CONECTADO", "mini-titulo"))
+                txt.append(etiqueta(r["ssid"], "nombre-grande"))
+                txt.append(etiqueta(f"Señal {r['senal']} %" + (f" · {e['ip']}" if e["ip"] else ""), "sub"))
+                fila.append(txt)
+                fila.append(etiqueta(barras(r["senal"]), "barras", "fuerte"))
+                desc = Gtk.Button(label="Desconectar", valign=Gtk.Align.CENTER)
+                desc.add_css_class("secundario")
+                desc.connect("clicked", lambda *_: accion(lambda: nm("device", "disconnect", e["disp"]), ""))
+                fila.append(desc)
+                actual.append(fila)
+            elif e["cable"]:
+                fila = caja(True, 0, "conectada")
+                fila.append(etiqueta("CONECTADO POR CABLE", "mini-titulo"))
+                fila.append(etiqueta(e["cable"]["nombre"] or e["cable"]["disp"], "nombre-grande"))
+                actual.append(fila)
+            elif e["wifi_on"]:
+                actual.append(etiqueta("Sin conexión. Elige una red de la lista.", "sub"))
+
+            vaciar(lista)
+            if not e["disp"]:
+                lista.append(etiqueta("No se encontró una tarjeta Wi-Fi.", "vacio", x=0.5))
+                return
+            if not e["wifi_on"]:
+                lista.append(etiqueta("El Wi-Fi está apagado. Enciéndelo con el interruptor de arriba.", "vacio", x=0.5))
+                return
+            otras = [r for r in e["redes"] if not r["en_uso"]]
+            if not otras:
+                lista.append(etiqueta("No hay otras redes cerca. Presiona ↻ para buscar de nuevo.", "vacio", x=0.5))
+            for r in otras:
+                lista.append(fila_red(r, e))
+
+        def fila_red(r, e):
+            guardada = r["ssid"] in e["guardadas"]
+            cont = caja(True, 8, "fila")
+            boton = Gtk.Button()
+            boton.add_css_class("red-btn")
+            dentro = caja(False, 10)
+            dentro.append(etiqueta(barras(r["senal"]), "barras", "fuerte" if r["senal"] >= 50 else "debil"))
+            txt = caja(True, 0)
+            txt.set_hexpand(True)
+            txt.append(etiqueta(r["ssid"], "nombre"))
+            detalle = []
+            if guardada:
+                detalle.append("Guardada")
+            detalle.append("Protegida" if r["segura"] else "Abierta, sin contraseña")
+            txt.append(etiqueta(" · ".join(detalle), "sub"))
+            dentro.append(txt)
+            if r["segura"]:
+                dentro.append(etiqueta("󰌾", "candado"))
+            boton.set_child(dentro)
+            cont.append(boton)
+
+            if guardada:
+                olvidar = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                                     tooltip_text="Olvidar esta red (borra la contraseña guardada)")
+                olvidar.add_css_class("icono")
+                olvidar.add_css_class("quitar")
+                olvidar.connect("clicked", lambda *_: accion(
+                    lambda: nm("connection", "delete", "uuid", e["guardadas"][r["ssid"]]), f"Se olvidó «{r['ssid']}»."))
+                dentro.append(olvidar)
+
+            # formulario de contraseña (solo para redes protegidas que no están guardadas)
+            form = caja(True, 8, "form")
+            form.set_visible(st["abierta"] == r["ssid"])
+            clave = Gtk.PasswordEntry(placeholder_text="Contraseña de la red", show_peek_icon=True)
+            form.append(clave)
+            botones = caja(False, 8)
+            cancelar = Gtk.Button(label="Cancelar")
+            cancelar.add_css_class("secundario")
+            conectar = Gtk.Button(label="Conectar")
+            conectar.add_css_class("primario")
+            conectar.set_hexpand(True)
+            conectar.set_sensitive(False)
+            botones.append(cancelar)
+            botones.append(conectar)
+            form.append(botones)
+            cont.append(form)
+
+            clave.connect("changed", lambda w: conectar.set_sensitive(len(w.get_text()) >= 8))
+
+            def enviar(*_):
+                pw = clave.get_text()
+                if len(pw) < 8:
+                    return
+                st["abierta"] = None
+                accion(lambda: nm("device", "wifi", "connect", r["ssid"], "password", pw, timeout=60),
+                       f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
+            conectar.connect("clicked", enviar)
+            clave.connect("activate", enviar)
+
+            def cerrar_form(*_):
+                st["abierta"] = None
+                form.set_visible(False)
+            cancelar.connect("clicked", cerrar_form)
+
+            def elegir(*_):
+                if st["ocupado"]:
+                    return
+                if guardada:
+                    accion(lambda: nm("connection", "up", "uuid", e["guardadas"][r["ssid"]], timeout=60),
+                           f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
+                elif not r["segura"]:
+                    accion(lambda: nm("device", "wifi", "connect", r["ssid"], timeout=60),
+                           f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
+                else:
+                    st["abierta"] = None if form.get_visible() else r["ssid"]
+                    # cierra los otros formularios abiertos
+                    hijo = lista.get_first_child()
+                    while hijo:
+                        f = hijo.get_last_child()
+                        if f is not form and f.has_css_class("form"):
+                            f.set_visible(False)
+                        hijo = hijo.get_next_sibling()
+                    form.set_visible(st["abierta"] == r["ssid"])
+                    if form.get_visible():
+                        clave.grab_focus()
+            boton.connect("clicked", elegir)
+            return cont
+
+        def accion(fn, ok, conectando=None):
+            if st["ocupado"]:
+                return
+            avisar(f"Conectando a «{conectando}»…", error=False) if conectando else avisar("")
+
+            def hecho(res):
+                if isinstance(res, Exception):
+                    avisar("No se pudo: " + str(res))
+                else:
+                    code, _, err = res
+                    if code == 0:
+                        avisar(ok, error=False)
+                    elif conectando:
+                        avisar(mensaje_error(err))
+                        # una conexión nueva que falló deja un perfil a medias: se borra
+                        if conectando not in (st["e"] or {}).get("guardadas", {}):
+                            subprocess.Popen(["nmcli", "connection", "delete", "id", conectando],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    else:
+                        avisar(err.splitlines()[-1] if err else "No se pudo.")
+                refrescar()
+            trabajar(fn, hecho)
+
+        def wifi(w, on):
+            if st["sw_bloq"]:
+                return False
+            accion(lambda: nm("radio", "wifi", "on" if on else "off"), "")
+            return False
+        sw.connect("state-set", wifi)
+        recargar.connect("clicked", lambda *_: refrescar(rescan=True))
+
+        def abrir_avanzado(*_):
+            subprocess.Popen(["kitty", "--class", "code4u-nmtui", "-e", "nmtui"], start_new_session=True)
+            cerrar()
+        avanzado.connect("clicked", abrir_avanzado)
+
+        tecla = Gtk.EventControllerKey()
+        tecla.connect("key-pressed", lambda c, k, *_: (cerrar(), True)[1] if k == Gdk.KEY_Escape else False)
+        win.add_controller(tecla)
+        clic = Gtk.GestureClick()
+
+        def clic_fuera(g, _n, x, y):
+            w = win.pick(x, y, Gtk.PickFlags.DEFAULT)
+            while w and w is not tarjeta:
+                w = w.get_parent()
+            if w is None:
+                cerrar()
+        clic.connect("pressed", clic_fuera)
+        win.add_controller(clic)
+
+        if ultimo["e"]:
+            pintar(ultimo["e"])
+        else:
+            actual.append(etiqueta("Buscando redes…", "sub"))
+        win.present()
+        refrescar(rescan=True)
+        return win
+
+    from gi.repository import Gio
+    app = Gtk.Application(application_id="org.code4u.red", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    listo = {"ya": False}
+
+    def activar(app):
+        if listo["ya"]:
+            return
+        listo["ya"] = True
+        app.hold()   # sigue vivo aunque el panel esté cerrado
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, alternar)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
+        # el PID se publica hasta ahora, cuando ya responde a la señal
+        with open(PIDF, "w") as f:
+            f.write(str(os.getpid()))
+        if abrir:
+            alternar()
+    app.connect("activate", activar)
+    try:
+        app.run([])
+    finally:
+        try:
+            if int(open(PIDF).read()) == os.getpid():
+                os.remove(PIDF)
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "avanzado":
+        os.execvp("kitty", ["kitty", "-e", "nmtui"])
+    elif len(sys.argv) > 1 and sys.argv[1] == "servicio":
+        servicio(abrir=len(sys.argv) > 2 and sys.argv[2] == "abrir")
+    else:
+        pedir()

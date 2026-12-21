@@ -4,7 +4,8 @@
 THEME="$HOME/.config/code4u/power.rasi"
 pkill -x rofi && exit 0
 
-menu(){ rofi -dmenu -i -no-custom -p "$1" -theme "$THEME" -format i; }
+# un solo clic elige (por defecto rofi pide doble clic)
+menu(){ rofi -dmenu -i -no-custom -p "$1" -theme "$THEME" -format i -me-select-entry "" -me-accept-entry MousePrimary; }
 confirm(){ [ "$(printf '󰄬  SÍ, %s\n󰅖  NO\n' "$1" | menu "¿SEGURO?")" = 0 ]; }
 
 ch=$(printf '%s\n' \

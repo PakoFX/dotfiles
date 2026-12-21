@@ -1,53 +1,125 @@
-/* Calendario y alarmas de la barra. Sin colores propios: usan los del tema GTK
-   (window_bg_color, accent_bg_color…, definidos en ~/.config/gtk-4.0/gtk.css). */
+/* Calendario y alarmas de la barra · estilo «cronometraje».
+   Fondo y textos son la paleta de CODE4U: `wall/theme` los cambia por los del fondo
+   (plantilla en ~/dotfiles/.plantillas-tema). El rojo #e33a8e es fijo: es el único acento,
+   el mismo de los pianos de la pantalla de bloqueo. Esquinas casi rectas, como gráfico de TV. */
 window.reloj { background: transparent; }
 
 .tarjeta {
-  background: @window_bg_color;
-  border: 1px solid alpha(@window_fg_color, 0.12);
-  border-radius: 14px;
-  padding: 16px 18px 18px;
-  color: @window_fg_color;
+  background: #0d0f24;
+  border: 1px solid #2a2f5e;
+  border-top: 3px solid #e33a8e;
+  border-radius: 2px;
+  padding: 14px 18px 18px;
+  color: #f2ead8;
+  font-family: "Titillium Web", sans-serif;
   font-size: 14px;
   min-width: 300px;
 }
-.tarjeta.alarmas { min-width: 340px; }
+.tarjeta.alarmas { min-width: 360px; }
 
-.titulo { font-size: 11px; font-weight: 900; letter-spacing: 2px; color: alpha(@window_fg_color, 0.6); }
-.sub { font-size: 12px; color: alpha(@window_fg_color, 0.6); }
-.vacio { color: alpha(@window_fg_color, 0.6); padding: 14px 6px; }
+/* títulos de sección: rayita roja a la izquierda */
+.titulo {
+  font-size: 11px; font-weight: 900; letter-spacing: 3px; color: #f2ead8;
+  border-left: 3px solid #e33a8e; padding-left: 8px;
+}
+.sub { font-size: 12px; color: #aab4f2; }
+.vacio { color: #aab4f2; padding: 14px 6px; }
 
 /* ---------- calendario */
-calendar { background: transparent; color: @window_fg_color; border: none; padding: 0; }
-calendar > header { border: none; padding-bottom: 6px; }
-calendar > header > label { font-weight: 700; font-size: 15px; }
-calendar > header > button { background: transparent; border: none; box-shadow: none; min-width: 24px; }
-calendar > grid > label.day-name { color: alpha(@window_fg_color, 0.6); font-size: 11px; font-weight: 700; padding: 4px 0; }
-calendar > grid > label.day-number { padding: 6px 8px; border-radius: 8px; margin: 1px; }
-calendar > grid > label.day-number:hover { background: alpha(@window_fg_color, 0.08); }
-calendar > grid > label.day-number.other-month { color: alpha(@window_fg_color, 0.25); }
-calendar > grid > label.today { color: @accent_color; font-weight: 900; box-shadow: inset 0 -2px @accent_color; }
-calendar > grid > label.day-number:selected { background: @accent_bg_color; color: @accent_fg_color; font-weight: 700; box-shadow: none; }
+calendar {
+  background: transparent;
+  color: #f2ead8;
+  border: none;
+  padding: 0;
+}
+calendar > header { border: none; padding-bottom: 8px; }
+calendar > header > label { font-weight: 900; font-size: 15px; letter-spacing: 1px; }
+calendar > header > button {
+  background: transparent; border: none; box-shadow: none; color: #aab4f2; min-width: 24px; border-radius: 2px;
+}
+calendar > header > button:hover { color: #f2ead8; background: #161a40; }
+calendar > grid > label.day-name {
+  color: #aab4f2; font-size: 10px; font-weight: 900; letter-spacing: 1px; padding: 4px 0 6px;
+  border-bottom: 1px solid #22264f;
+}
+calendar > grid > label.day-number {
+  padding: 6px 8px; border-radius: 2px; margin: 1px;
+  font-weight: 600;
+}
+calendar > grid > label.day-number:hover { background: #161a40; }
+calendar > grid > label.day-number.other-month { color: #2a2f5e; }
+calendar > grid > label.today { background: #e33a8e; color: #ffffff; font-weight: 900; }
+calendar > grid > label.day-number:selected { background: transparent; color: #f2ead8; box-shadow: inset 0 0 0 1px #f2ead8; }
+calendar > grid > label.today:selected { background: #e33a8e; color: #ffffff; box-shadow: none; }
+calendar > grid > label:focus { outline: none; }
 
-.dia { padding-top: 4px; }
-.dia-titulo { font-size: 17px; font-weight: 700; }
-.mini { background: alpha(@window_fg_color, 0.06); border-radius: 8px; padding: 6px 10px; margin-top: 2px; }
+.dia { padding-top: 6px; }
+.dia-titulo { font-size: 18px; font-weight: 900; }
+.mini { background: #161a40; border-left: 3px solid #e33a8e; border-radius: 2px; padding: 6px 10px; margin-top: 2px; }
 .mini-hora { font-weight: 900; }
 
 /* ---------- alarmas */
-.fila { background: alpha(@window_fg_color, 0.06); border-radius: 10px; padding: 8px 10px 8px 14px; }
-.fila.apagada .hora-grande, .fila.apagada .sub { color: alpha(@window_fg_color, 0.3); }
-.hora-grande { font-size: 26px; font-weight: 900; letter-spacing: 1px; }
+.fila { background: #161a40; border-left: 3px solid #e33a8e; border-radius: 2px; padding: 8px 10px 8px 12px; }
+.fila.apagada { border-left-color: #2a2f5e; }
+.fila.apagada .hora-grande, .fila.apagada .sub { color: #2a2f5e; }
+.hora-grande { font-size: 28px; font-weight: 900; letter-spacing: 1px; }
 
-spinbutton.giro { border-radius: 10px; font-size: 30px; font-weight: 900; }
-spinbutton.giro > text { min-width: 64px; }
-.dos-puntos { font-size: 30px; font-weight: 900; color: alpha(@window_fg_color, 0.6); }
+separator { background: #22264f; min-height: 1px; margin: 4px 0; }
 
-button.dia-btn { min-width: 32px; min-height: 32px; padding: 0; border-radius: 16px; font-weight: 700; }
-button.dia-btn:checked { background: @accent_bg_color; color: @accent_fg_color; }
+/* selector de hora: dígitos grandes, sin cajas; las flechas son discretas */
+spinbutton.giro {
+  background: transparent; border: none; border-radius: 2px; box-shadow: none;
+  font-size: 46px; font-weight: 900; color: #f2ead8;
+}
+spinbutton.giro > text { min-width: 76px; }
+spinbutton.giro > button {
+  background: transparent; border: none; box-shadow: none; color: #2a2f5e; border-radius: 2px;
+}
+spinbutton.giro > button:hover { color: #f2ead8; background: #161a40; }
+.dos-puntos { font-size: 40px; font-weight: 900; color: #e33a8e; }
 
-entry { border-radius: 10px; min-height: 36px; }
-button.primario { background: @accent_bg_color; color: @accent_fg_color; border-radius: 10px; min-height: 38px; font-weight: 700; }
-button.secundario { border-radius: 10px; padding: 4px 14px; }
-button.quitar { background: transparent; border: none; box-shadow: none; min-width: 32px; }
-button.quitar:hover { color: @destructive_bg_color; }
+button.dia-btn {
+  min-width: 34px; min-height: 30px; padding: 0; border-radius: 2px;
+  background: #161a40; border: none; box-shadow: none; color: #aab4f2; font-weight: 900;
+}
+button.dia-btn:hover { color: #f2ead8; background: #22264f; }
+button.dia-btn:checked { background: #e33a8e; color: #ffffff; }
+
+entry {
+  background: #161a40; border: none; border-bottom: 2px solid #2a2f5e; border-radius: 2px; box-shadow: none;
+  color: #f2ead8; min-height: 36px; padding: 0 12px;
+}
+entry:focus-within { border-bottom-color: #e33a8e; outline: none; }
+
+button.primario {
+  background: #e33a8e; color: #ffffff; border: none; box-shadow: none;
+  border-radius: 2px; min-height: 40px; font-weight: 900; letter-spacing: 2px;
+}
+button.primario:hover { background: #ea5fa2; }
+button.secundario {
+  background: #161a40; color: #f2ead8; border: none; box-shadow: none; border-radius: 2px;
+  padding: 4px 14px; font-weight: 700;
+}
+button.secundario:hover { background: #22264f; }
+button.secundario:disabled { color: #2a2f5e; }
+button.quitar { background: transparent; border: none; box-shadow: none; color: #aab4f2; min-width: 32px; border-radius: 2px; }
+button.quitar:hover { color: #e33a8e; background: #22264f; }
+
+switch { background: #22264f; border: none; border-radius: 2px; }
+switch:checked { background: #e33a8e; }
+switch > slider { background: #f2ead8; border: none; box-shadow: none; border-radius: 2px; }
+
+/* ---------- 12 / 24 horas */
+.selector { background: #161a40; border-radius: 2px; padding: 2px; }
+.selector button {
+  background: transparent; border: none; box-shadow: none; color: #aab4f2;
+  border-radius: 2px; padding: 2px 10px; min-height: 24px; font-size: 12px; font-weight: 900;
+}
+.selector button:hover { color: #f2ead8; }
+.selector button:checked { background: #e33a8e; color: #ffffff; }
+button.ampm {
+  background: transparent; border: 1px solid #2a2f5e; box-shadow: none; color: #f2ead8; border-radius: 2px;
+  min-height: 44px; padding: 0 12px; font-size: 16px; font-weight: 900; margin-left: 6px;
+}
+button.ampm:hover { border-color: #e33a8e; }
+.sufijo { font-size: 13px; font-weight: 900; color: #aab4f2; }
