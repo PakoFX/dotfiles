@@ -107,6 +107,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/code4u/bt/bt servicio")         -- Bluetooth (también acepta emparejamientos y archivos)
     hl.exec_cmd("kdeconnectd")                             -- KDE Connect: notificaciones, archivos y batería del cel
     hl.exec_cmd("~/.config/code4u/cel/cel servicio")       -- panel CEL
+    hl.exec_cmd("~/.config/code4u/puntero/puntero vigilar")   -- agranda el puntero al agitarlo (Ajustes → Puntero)
     hl.exec_cmd("~/.config/code4u/nvidia-boost")           -- NVIDIA: Dynamic Boost solo con MODO en MAX (sin NVIDIA no hace nada)
     hl.exec_cmd("udiskie --automount --notify --tray")   -- monta USBs solito
     hl.exec_cmd("~/.config/code4u/sfx/usbwatch")
@@ -121,10 +122,25 @@ hl.on("workspace.active", function() hl.exec_cmd(sfx .. " ws") end)
 -------------------------------
 ---- ENVIRONMENT VARIABLES ----
 -------------------------------
-hl.env("XCURSOR_THEME", "code4u")
-hl.env("XCURSOR_SIZE", "24")
-hl.env("HYPRCURSOR_THEME", "code4u")
-hl.env("HYPRCURSOR_SIZE", "24")
+-- Puntero del mouse: se elige en Ajustes → Puntero y se guarda en ~/.local/state/code4u/puntero
+do
+    local P = { efectivo = "code4u", tamano = "24" }
+    local dir = os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")
+    local f = io.open(dir .. "/code4u/puntero", "r")
+    if f then
+        for line in f:lines() do
+            local k, v = line:match("^(%w+)=(.+)$")
+            if k then P[k] = v end
+        end
+        f:close()
+    end
+    hl.env("XCURSOR_THEME", P.efectivo)
+    hl.env("XCURSOR_SIZE", P.tamano)
+    hl.env("HYPRCURSOR_THEME", P.efectivo)
+    hl.env("HYPRCURSOR_SIZE", P.tamano)
+end
+-- gsettings lo escribe `puntero aplicar`; así, al agrandarlo no se avisa a todas las apps
+hl.config({ cursor = { sync_gsettings_theme = false } })
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 hl.env("GTK_THEME", "adw-gtk3-dark")
 hl.env("ADW_DEBUG_COLOR_SCHEME", "prefer-dark")   -- libadwaita en oscuro sin portal

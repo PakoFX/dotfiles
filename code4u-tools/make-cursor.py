@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """CODE4U · genera el tema de cursor 'code4u' recoloreando un tema XCursor existente.
 cuerpo claro -> magenta #e33a8e, contorno oscuro -> crema #f2ead8 (degradado por luminancia).
-uso: python3 make-cursor.py [/usr/share/icons/capitaine-cursors-light] [~/.local/share/icons/code4u]"""
+uso: python3 make-cursor.py [/usr/share/icons/capitaine-cursors-light] [~/.local/share/icons/code4u] [relleno] [contorno] [nombre]
+(relleno y contorno en hex sin #; así salen los colores de Ajustes → Puntero)"""
 import os, struct, sys, shutil
 SRC = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/icons/capitaine-cursors-light"
 DST = os.path.expanduser(sys.argv[2] if len(sys.argv) > 2 else "~/.local/share/icons/code4u")
 LIGHT = (0xe3, 0x3a, 0x8e)   # cuerpo
 DARK  = (0xf2, 0xea, 0xd8)   # contorno
+if len(sys.argv) > 4:
+    LIGHT, DARK = (tuple(bytes.fromhex(c)) for c in sys.argv[3:5])
+NAME = sys.argv[5] if len(sys.argv) > 5 else "code4u"
 IMG = 0xfffd0002
 
 def recolor(px):
@@ -42,5 +46,5 @@ for name in sorted(os.listdir(src_c)):
     with open(p, "rb") as f: d = f.read()
     with open(os.path.join(dst_c, name), "wb") as f: f.write(convert(d))
 with open(os.path.join(DST, "index.theme"), "w") as f:
-    f.write("[Icon Theme]\nName=code4u\nComment=CODE4U · capitaine en magenta y crema\nInherits=capitaine-cursors-light\n")
+    f.write(f"[Icon Theme]\nName={NAME}\nComment=CODE4U · capitaine recoloreado\nInherits=capitaine-cursors-light\n")
 print("tema listo en", DST)

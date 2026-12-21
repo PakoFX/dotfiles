@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+# Puntero del mouse: estilo, tamaño, cada figura por separado y «agrandar al agitarlo».
+#   puntero aplicar     → pone lo guardado (Hyprland, apps GTK, XWayland)
+#   puntero vigilar     → agranda el puntero al agitarlo (sale solo si la opción está apagada)
+#   puntero agitar on|off
+#   puntero importar <archivo o carpeta>  → instala punteros descargados (importar.py)
+# Estado: ~/.local/state/code4u/puntero (también lo lee hyprland.lua al arrancar).
+# La ventana para cambiarlo es Ajustes → Puntero.
+import contextlib, fcntl, hashlib, os, re, shutil, signal, socket, struct, subprocess, sys, threading, time
+from collections import deque
+
+HOME = os.path.expanduser("~")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+ESTADO = os.path.join(STATE, "puntero")
+ICONOS = os.path.join(HOME, ".local/share/icons")
+RUTAS = [ICONOS, os.path.join(HOME, ".icons"), "/usr/share/icons"]
+CANDADO = os.path.join(RUN, "code4u-puntero.lock")
+VIGILANTE = os.path.join(RUN, "code4u-puntero-vigilante.lock")
+MEZCLA = "code4u-mezcla-"
+LIGERO = "code4u-agitar-"
+PROPIO = "propio-"     # una sola figura traída de un archivo
+MARCA = "X-Code4u-Mezcla=1"   # solo se borran las carpetas que la tienen
+
+DEF = {"tema": "code4u", "tamano": "24", "agitar": "on", "grande": "96", "esfuerzo": "normal", "efectivo": "code4u"}
+TAMANOS = [24, 36, 48, 72]
+GRANDES = [72, 96, 144]
+# Qué tanto hay que agitar: (idas y vueltas, px mínimos de cada una, segundos que se miran hacia atrás)
+ESFUERZOS = {"muy-poco": (2, 60, 0.6), "poco": (3, 80, 0.8), "normal": (4, 90, 0.9), "mucho": (6, 120, 1.2)}
+
+# Colores que se generan a partir de capitaine: (nombre visible, relleno, contorno)
+COLORES = {
+    "code4u-rojo": ("Rojo", "d8323c", "ffffff"),
+    "code4u-azul": ("Azul", "2f7de1", "ffffff"),
+    "code4u-verde": ("Verde", "2fa84f", "ffffff"),
+    "code4u-amarillo": ("Amarillo", "ffd23f", "1a1a1a"),
+}
+NOMBRES = {"code4u": "Rosa", "capitaine-cursors": "Negro", "capitaine-cursors-light": "Blanco",
+           "breeze_cursors": "Breeze", "Breeze_Light": "Breeze claro"}
+
+# figura → (nombre visible, cuándo sale, nombres que usan las apps; el primero que exista es la muestra)
+FIGURAS = {
+    "flecha": ("Flecha", "El puntero de siempre.",
+               "default left_ptr arrow top_left_arrow"),
+    "mano": ("Mano", "Sobre enlaces y botones.",
+             "pointer hand2 hand1 hand pointing_hand"),
+    "texto": ("Texto", "Donde se puede escribir o seleccionar.",
+              "text xterm ibeam vertical-text"),
+    "precision": ("Precisión", "Cruz para recortar, dibujar o apuntar.",
+                  "crosshair cross tcross cell plus"),
+    "ocupado": ("Ocupado", "Cuando algo está cargando.",
+                "wait watch progress left_ptr_watch half-busy"),
+    "mover": ("Mover y agarrar", "Al arrastrar cosas o ventanas.",
+              "grab openhand hand1_open grabbing closedhand dnd-move move fleur all-scroll size_all"),
+    "redimensionar": ("Cambiar tamaño", "En las orillas de las ventanas.",
+                      "ew-resize size_hor h_double_arrow sb_h_double_arrow e-resize w-resize col-resize split_h "
+                      "ns-resize size_ver v_double_arrow sb_v_double_arrow n-resize s-resize row-resize split_v "
+                      "nwse-resize size_fdiag nw-resize se-resize nesw-resize size_bdiag ne-resize sw-resize "
+                      "left_side right_side top_side bottom_side top_left_corner top_right_corner "
+                      "bottom_left_corner bottom_right_corner"),
+    "prohibido": ("No permitido", "Cuando algo no se puede hacer.",
+                  "not-allowed crossed_circle forbidden circle no-drop dnd-no-drop"),
+    "ayuda": ("Ayuda", "Cuando hay una explicación disponible.",
+              "help question_arrow whats_this left_ptr_help"),
+}
+FIGURAS = {k: (n, d, nombres.split()) for k, (n, d, nombres) in FIGURAS.items()}
+DE_NOMBRE = {n: k for k, (_, _, nombres) in FIGURAS.items() for n in nombres}
+# si a un tema le falta un nombre, el equivalente con la misma dirección
+IGUALES = [g.split() for g in (
+    "ew-resize size_hor h_double_arrow sb_h_double_arrow e-resize w-resize col-resize split_h left_side right_side",
+    "ns-resize size_ver v_double_arrow sb_v_double_arrow n-resize s-resize row-resize split_v top_side bottom_side",
+    "nwse-resize size_fdiag nw-resize se-resize top_left_corner bottom_right_corner",
+    "nesw-resize size_bdiag ne-resize sw-resize top_right_corner bottom_left_corner",
+    "grab openhand", "grabbing closedhand dnd-move move fleur all-scroll size_all",
+    "wait watch", "progress left_ptr_watch half-busy")]
+
+
+# ---------------------------------------------------------------- estado
+@contextlib.contextmanager
+def candado(ruta=CANDADO):
+    with open(ruta, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def leer():
+    e = dict(DEF)
+    with contextlib.suppress(OSError):
+        for l in open(ESTADO):
+            k, _, v = l.strip().partition("=")
+            if k in DEF or k in FIGURAS:
+                e[k] = v
+    for k in ("tamano", "grande"):
+        e[k] = int(e[k]) if e[k].isdigit() and 16 <= int(e[k]) <= 256 else int(DEF[k])
+    if e["esfuerzo"] not in ESFUERZOS:
+        e["esfuerzo"] = DEF["esfuerzo"]
+    return e
+
+
+def escribir(ruta, texto):
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    ruta = os.path.realpath(ruta)
+    tmp = f"{ruta}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        f.write(texto)
+    os.replace(tmp, ruta)
+
+
+def guardar(e):
+    escribir(ESTADO, "".join(f"{k}={v}\n" for k, v in e.items()))
+
+
+# ---------------------------------------------------------------- temas
+def carpeta(tema):
+    """Carpeta cursors/ de un tema instalado, o None."""
+    for r in RUTAS:
+        c = os.path.join(r, tema, "cursors")
+        if os.path.isdir(c):
+            return c
+
+
+def temas():
+    """[(id, nombre visible)]: los de colores primero y después los demás instalados."""
+    ids = ["code4u", "capitaine-cursors-light", "capitaine-cursors"]
+    lista = [(t, NOMBRES[t]) for t in ids if carpeta(t)]
+    if carpeta("capitaine-cursors-light"):
+        lista += [(t, v[0]) for t, v in COLORES.items()]
+    vistos = {t for t, _ in lista} | {"default"}
+    for r in RUTAS:
+        with contextlib.suppress(OSError):
+            for t in sorted(os.listdir(r), key=str.lower):
+                if t in vistos or t.startswith((MEZCLA, LIGERO, PROPIO)) or t in COLORES or not re.fullmatch(r"\w[\w.+-]*", t):
+                    continue
+                if buscar(t, "flecha"):
+                    vistos.add(t)
+                    lista.append((t, NOMBRES.get(t) or nombre(t)))
+    return lista
+
+
+def nombre(tema):
+    """El nombre que trae un tema importado; de los demás, el de su carpeta."""
+    if importado(tema):
+        with contextlib.suppress(OSError):
+            for l in open(os.path.join(ICONOS, tema, "index.theme")):
+                if l.startswith("Name="):
+                    return l[5:].strip()
+    return tema.replace("_", " ").replace("-", " ")
+
+
+def propios(figura):
+    """[(id, nombre visible)] de los archivos sueltos puestos para una figura."""
+    try:
+        ids = sorted(d for d in os.listdir(ICONOS) if d.startswith(f"{PROPIO}{figura}-"))
+    except OSError:
+        return []
+    return [(t, nombre(t)) for t in ids if buscar(t, figura)]
+
+
+def importador():
+    import importlib.util
+    ruta = os.path.join(os.path.dirname(os.path.realpath(__file__)), "importar.py")
+    spec = importlib.util.spec_from_file_location("importar", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def importado(tema):
+    try:
+        return "X-Code4u-Importado=1" in open(os.path.join(ICONOS, tema, "index.theme")).read().splitlines()
+    except OSError:
+        return False
+
+
+def importar(ruta):
+    """Instala lo descargado y pone el primer tema que traiga."""
+    ids = importador().importar(ruta, ICONOS, xcursor, cuadros)
+    aplicar({"tema": ids[0]})
+    return ids
+
+
+def importar_figura(ruta, figura):
+    aplicar({figura: importador().importar_figura(ruta, figura, FIGURAS[figura][2], ICONOS, xcursor, cuadros)})
+
+
+def quitar(tema):
+    """Borra un tema importado (nunca uno del sistema) y deja de usarlo."""
+    if not re.fullmatch(r"\w[\w+-]*", tema) or os.path.islink(os.path.join(ICONOS, tema)) or not importado(tema):
+        return
+    e = leer()
+    aplicar({**({"tema": "code4u"} if e["tema"] == tema else {}), **{k: None for k in FIGURAS if e.get(k) == tema}})
+    shutil.rmtree(os.path.join(ICONOS, tema))
+
+
+def generar(tema):
+    """Crea un tema de color la primera vez que se usa (tarda unos segundos)."""
+    if tema not in COLORES or carpeta(tema):
+        return
+    _, relleno, contorno = COLORES[tema]
+    maker = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../../code4u-tools/make-cursor.py")
+    tmp = os.path.join(ICONOS, f".{tema}.tmp")   # aparte: si se corta, no queda un tema a medias
+    with candado(CANDADO + ".generar"):
+        if carpeta(tema):
+            return
+        subprocess.run([sys.executable, maker, os.path.dirname(carpeta("capitaine-cursors-light")), tmp,
+                        relleno, contorno, tema], check=True, stdout=subprocess.DEVNULL)
+        os.rename(tmp, os.path.join(ICONOS, tema))
+
+
+def buscar(tema, figura, nombre=None):
+    """Archivo de una figura en un tema; con nombre, el más parecido a ese nombre."""
+    c = carpeta(tema)
+    if not c:
+        return None
+    orden = []
+    if nombre:
+        orden = [nombre] + next((g for g in IGUALES if nombre in g), [])
+    for n in orden + FIGURAS[figura][2]:
+        p = os.path.join(c, n)
+        if os.path.isfile(p):
+            return os.path.realpath(p)
+    return None
+
+
+def cuadros(d):
+    """[(nominal, w, h, x, y, ms, píxeles)] de un XCursor; ValueError si está dañado o es desmedido."""
+    if len(d) < 16 or d[:4] != b"Xcur":
+        raise ValueError("no es un cursor")
+    _, cabeza, _, n = struct.unpack_from("<4sIII", d)
+    if not 16 <= cabeza <= 1024 or not 0 < n <= 4096 or cabeza + 12 * n > len(d):
+        raise ValueError("tabla dañada")
+    out, total = [], 0
+    for i in range(n):
+        typ, _, pos = struct.unpack_from("<III", d, cabeza + 12 * i)
+        if typ != 0xfffd0002:   # comentarios
+            continue
+        if pos + 36 > len(d):
+            raise ValueError("imagen fuera del archivo")
+        _, _, nominal, _, w, h, x, y, ms = struct.unpack_from("<9I", d, pos)
+        largo = w * h * 4
+        total += largo
+        if not (8 <= nominal <= 512 and 0 < w <= 512 and 0 < h <= 512 and max(w, h) <= nominal * 4
+                and pos + 36 + largo <= len(d) and total <= 128 << 20):
+            raise ValueError("imagen dañada o demasiado grande")
+        out.append((nominal, w, h, min(x, w - 1), min(y, h - 1), min(ms, 60000), d[pos + 36:pos + 36 + largo]))
+    if not out:
+        raise ValueError("sin imágenes")
+    return out
+
+
+def imagen(ruta, tam=48):
+    """(ancho, alto, bytes BGRA premultiplicados) del tamaño más cercano a tam."""
+    with open(ruta, "rb") as f:
+        _, w, h, _, _, _, px = min(cuadros(f.read()), key=lambda c: abs(c[0] - tam))
+    return w, h, px
+
+
+def recolorear(img, tema):
+    """Muestra de un color que aún no se genera (misma cuenta que make-cursor.py)."""
+    w, h, px = img
+    cla, osc = (tuple(int(c[i:i + 2], 16) for i in (4, 2, 0)) for c in COLORES[tema][1:])
+    out = bytearray(px)
+    for i in range(0, len(px), 4):
+        b, g, r, a = px[i:i + 4]
+        if a and (max(r, g, b) - min(r, g, b)) / a <= 0.25:
+            l = min((0.299 * r + 0.587 * g + 0.114 * b) / a, 1)
+            for j in range(3):
+                out[i + j] = round((osc[j] + (cla[j] - osc[j]) * l) * a / 255)
+    return w, h, bytes(out)
+
+
+def muestra(tema, figura, tam=48):
+    if tema in COLORES and not carpeta(tema):
+        return recolorear(imagen(buscar("capitaine-cursors-light", figura), tam), tema)
+    ruta = buscar(tema, figura)
+    return imagen(ruta, tam) if ruta else None
+
+
+def mezclar(e):
+    """Tema que de verdad se usa: el elegido, o uno armado si hay figuras de otros temas."""
+    base = e["tema"]
+    otras = {k: e[k] for k in FIGURAS if e.get(k) and e[k] != base and buscar(e[k], k)}
+    if not otras:
+        return base
+    # el nombre cambia con el contenido: las apps guardan los temas en memoria por nombre
+    firma = hashlib.sha1(repr((base, sorted(otras.items()))).encode()).hexdigest()[:10]
+    nombre = MEZCLA + firma
+    destino = os.path.join(ICONOS, nombre)
+    if os.path.isdir(destino):
+        return nombre
+    tmp = os.path.join(ICONOS, f".{nombre}.tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(os.path.join(tmp, "cursors"))
+    c = carpeta(base)
+    nombres = set(os.listdir(c)) | {n for k in otras for n in FIGURAS[k][2]}
+    for n in nombres:
+        real = os.path.realpath(os.path.join(c, n))
+        # los nombres raros (hashes) son enlaces: cuenta la figura a la que apuntan
+        fig = DE_NOMBRE.get(n) or DE_NOMBRE.get(os.path.basename(real))
+        if fig in otras:
+            real = buscar(otras[fig], fig, n if n in DE_NOMBRE else os.path.basename(real))
+        if os.path.isfile(real):
+            os.symlink(real, os.path.join(tmp, "cursors", n))
+    with open(os.path.join(tmp, "index.theme"), "w") as f:
+        f.write(f"[Icon Theme]\nName={nombre}\nInherits={base}\n{MARCA}\n")
+    os.rename(tmp, destino)
+    return nombre
+
+
+def xcursor(lista):
+    """Bytes de un archivo XCursor. lista: [(tamaño nominal, ancho, alto, x, y, ms, píxeles)]."""
+    n, pos = len(lista), 16 + 12 * len(lista)
+    toc, datos = bytearray(), bytearray()
+    for nominal, w, h, x, y, ms, px in lista:
+        toc += struct.pack("<III", 0xfffd0002, nominal, pos + len(datos))
+        datos += struct.pack("<9I", 36, 0xfffd0002, nominal, 1, w, h, min(x, w - 1), min(y, h - 1), ms) + px
+    return struct.pack("<4sIII", b"Xcur", 16, 0x10000, n) + bytes(toc + datos)
+
+
+def escalar(px, w, h, w2, h2):
+    from PIL import Image   # solo al armar temas; el vigilante no lo carga normalmente
+    # "CMYK" = cuatro canales sueltos: los píxeles ya vienen multiplicados por su transparencia
+    return Image.frombytes("CMYK", (w, h), px).resize((w2, h2), Image.LANCZOS).tobytes()
+
+
+def escalonar(ruta):
+    """XCursor sin animación con un tamaño cada 12, para que crezca parejo (y aunque el tema solo traiga 24)."""
+    imgs = {}
+    with open(ruta, "rb") as f:
+        for c in cuadros(f.read()):
+            imgs.setdefault(c[0], c)   # el primer cuadro
+    out = []
+    for t in range(24, 169, 12):
+        sub = min((n for n in imgs if n >= t), default=max(imgs))
+        _, w, h, x, y, _, px = imgs[sub]
+        f = min(t / sub, 512 / max(w, h))
+        w2, h2 = max(1, round(w * f)), max(1, round(h * f))
+        if (w2, h2) != (w, h):
+            px = escalar(px, w, h, w2, h2)
+        out.append((t, w2, h2, round(x * f), round(y * f), 0, px))
+    return xcursor(out)
+
+
+def ligero(tema):
+    """Copia del tema con pocas figuras y sin animadas, solo para agrandar. Al cambiar de tamaño Hyprland
+    vuelve a cargar el tema entero y se congela mientras: 100-250 ms con el completo, 1-2 ms con este."""
+    nombre = LIGERO + tema
+    destino = os.path.join(ICONOS, nombre)
+    if not os.path.isdir(destino):
+        tmp = os.path.join(ICONOS, f".{nombre}.tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "cursors"))
+        for fig, n in (("flecha", "default"), ("mano", "pointer"), ("texto", "text"),
+                       ("mover", "grab"), ("mover", "grabbing")):
+            real = buscar(tema, fig, n)
+            if real:
+                with open(os.path.join(tmp, "cursors", n), "wb") as f:
+                    f.write(escalonar(real))
+        os.symlink("default", os.path.join(tmp, "cursors", "left_ptr"))
+        with open(os.path.join(tmp, "index.theme"), "w") as f:
+            f.write(f"[Icon Theme]\nName={nombre}\n{MARCA}\n")
+        os.rename(tmp, destino)
+    return nombre
+
+
+def es_mezcla(d):
+    try:
+        return MARCA in open(os.path.join(ICONOS, d, "index.theme")).read().splitlines()
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------- aplicar
+def hypr(peticion):
+    ruta = os.path.join(RUN, "hypr", os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket.sock")
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(2)
+        s.connect(ruta)
+        s.sendall(peticion.encode())
+        r = b""
+        while (x := s.recv(4096)):
+            r += x
+    return r.decode(errors="replace")
+
+
+def poner_cursor(tema, tam):
+    """True si Hyprland lo aceptó."""
+    try:
+        return hypr(f"setcursor {tema} {tam}").strip() == "ok"
+    except OSError:
+        return False
+
+
+def correr(*args):
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(args, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def aplicar(cambios=None):
+    """Guarda los cambios ({clave: valor}; None quita la clave) y pone el puntero en todos lados."""
+    # generar un color tarda: se hace antes de tomar el candado para no detener al vigilante
+    for t in {leer()["tema"], *(v for v in leer().values() if v in COLORES), *(cambios or {}).values()}:
+        generar(t)
+    with candado():
+        e = leer()
+        for k, v in (cambios or {}).items():
+            if v is None:
+                e.pop(k, None)
+            else:
+                e[k] = v
+        if not carpeta(e["tema"]):   # se desinstaló
+            e["tema"] = next((t for t in ("code4u", "Adwaita") if carpeta(t)), "default")
+        e["efectivo"] = tema = mezclar(e)
+        tam = e["tamano"]
+        # primero Hyprland: si no lo acepta, no se guarda nada y se conserva lo anterior
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and not poner_cursor(tema, tam):
+            raise RuntimeError(f"Hyprland no aceptó el puntero {tema} {tam}")
+        guardar(e)
+        # XWayland y apps que no preguntan a nadie
+        escribir(os.path.join(HOME, ".icons/default/index.theme"), f"[Icon Theme]\nInherits={tema}\n")
+        for v in ("3.0", "4.0"):
+            ini = os.path.join(HOME, f".config/gtk-{v}/settings.ini")
+            with contextlib.suppress(OSError):
+                t = open(ini).read()
+                n = re.sub(r"(?m)^(gtk-cursor-theme-name=).*$", rf"\g<1>{tema}", t)
+                n = re.sub(r"(?m)^(gtk-cursor-theme-size=).*$", rf"\g<1>{tam}", n)
+                if n != t:
+                    escribir(ini, n)
+        correr("gsettings", "set", "org.gnome.desktop.interface", "cursor-theme", tema)
+        correr("gsettings", "set", "org.gnome.desktop.interface", "cursor-size", str(tam))
+        with contextlib.suppress(Exception):
+            ligero(tema)   # listo de una vez para cuando se agite
+        # programas que se abran de aquí en adelante
+        env = {"XCURSOR_THEME": tema, "XCURSOR_SIZE": tam, "HYPRCURSOR_THEME": tema, "HYPRCURSOR_SIZE": tam}
+        with contextlib.suppress(OSError):
+            hypr("eval " + " ".join(f'hl.env("{k}", "{v}")' for k, v in env.items()))
+        correr("systemctl", "--user", "set-environment", *(f"{k}={v}" for k, v in env.items()))
+        with contextlib.suppress(OSError):
+            for d in os.listdir(ICONOS):
+                if d.startswith((MEZCLA, LIGERO)) and d not in (tema, LIGERO + tema) and es_mezcla(d):
+                    shutil.rmtree(os.path.join(ICONOS, d), ignore_errors=True)
+
+
+# ---------------------------------------------------------------- agrandar al agitar
+def vigilando():
+    """PID del vigilante, o 0. Se sabe por el candado, no por el número: un PID viejo no engaña."""
+    try:
+        with open(VIGILANTE, "r+") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return 0
+            except OSError:
+                return int(f.read() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def agitar(on):
+    with candado(CANDADO + ".agitar"):   # un encendido o apagado a la vez
+        with candado():
+            e = leer()
+            e["agitar"] = "on" if on else "off"
+            guardar(e)
+        pid = vigilando()
+        if on and not pid:
+            p = subprocess.Popen([sys.executable, os.path.realpath(__file__), "vigilar"], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            threading.Thread(target=p.wait, daemon=True).start()   # que no quede zombi
+        elif not on and pid:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGTERM)
+        # espera a que de verdad arranque o termine, para que el siguiente cambio vea el estado real
+        limite = time.monotonic() + (3 if on else 25)   # al apagarse puede estar regresando el tamaño
+        while bool(vigilando()) != on and time.monotonic() < limite:
+            time.sleep(0.05)
+        if not on and pid:   # por si el vigilante no pudo regresarlo
+            with candado():
+                e = leer()
+                poner_cursor(e["efectivo"], e["tamano"])
+
+
+PASOS = 6         # cuadros de la animación al crecer o encoger
+
+
+def tramos(valores, minimo):
+    """Cuántas idas y vueltas de al menos minimo px hay en una lista de posiciones."""
+    n, sentido, extremo = 0, 0, valores[0]
+    for v in valores:
+        d = v - extremo
+        if sentido == 0:
+            if abs(d) >= minimo:
+                n, sentido, extremo = 1, (1 if d > 0 else -1), v
+        elif d * sentido > 0:
+            extremo = v
+        elif abs(d) >= minimo:
+            n, sentido, extremo = n + 1, -sentido, v
+    return n
+
+
+def vigilar():
+    f = open(VIGILANTE, "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return   # ya hay uno
+    f.truncate(0)
+    f.write(str(os.getpid()))
+    f.flush()
+
+    def salir(*_):
+        raise SystemExit
+    signal.signal(signal.SIGTERM, salir)
+
+    def poner(crecer):
+        """Crece o se encoge en pasos con el tema ligero. Con el candado: si Ajustes cambia algo, no se pisa."""
+        with candado():
+            e = leer()
+            try:
+                tema = ligero(e["efectivo"])
+            except Exception:   # tema dañado: mejor no crecer que trabarse
+                return False
+            meta = max(e["grande"], e["tamano"] + 24)
+            for i in range(1, PASOS + 1):
+                f = i / PASOS if crecer else 1 - i / PASOS
+                bien = poner_cursor(tema, round(e["tamano"] + (meta - e["tamano"]) * f))
+                if i < PASOS:
+                    time.sleep(1 / 60)
+            return bien
+
+    def completo():
+        """Regresa al tema con todas las figuras."""
+        with candado():
+            e = leer()
+            return poner_cursor(e["efectivo"], e["tamano"])
+
+    camino = deque()
+    visto, (vueltas, minimo, ventana) = 0, ESFUERZOS[DEF["esfuerzo"]]
+    grande, falta = False, False   # falta: ya se encogió, pero sigue puesto el tema ligero
+    fallos, ultimo, movido = 0, None, 0.0
+    try:
+        if leer()["agitar"] != "on":
+            return
+        while True:
+            try:
+                x, y = (int(v) for v in hypr("cursorpos").split(","))
+                fallos = 0
+            except (OSError, ValueError) as ex:
+                # solo cuenta si ya no hay quien conteste; si está ocupado, se sigue intentando
+                fallos = fallos + 1 if isinstance(ex, (ConnectionRefusedError, FileNotFoundError)) else 0
+                if fallos > 20:   # Hyprland ya se cerró
+                    return
+                time.sleep(0.5)
+                continue
+            ahora = time.monotonic()
+            if (x, y) != ultimo:
+                ultimo, movido = (x, y), ahora
+            camino.append((ahora, x, y))
+            with contextlib.suppress(OSError):   # si cambió algo en Ajustes, se toma al momento
+                if (m := os.stat(ESTADO).st_mtime_ns) != visto:
+                    visto, (vueltas, minimo, ventana) = m, ESFUERZOS[leer()["esfuerzo"]]
+            while ahora - camino[0][0] > ventana:
+                camino.popleft()
+            agitado = max(tramos([p[i] for p in camino], minimo) for i in (1, 2)) >= vueltas
+            if agitado and not grande:
+                grande = falta = True
+                poner(True)
+            elif grande and not agitado:
+                poner(False)
+                grande = False   # si falló, lo arregla completo(), que se reintenta
+            elif falta and not grande and ahora - movido > 0.25:
+                falta = not completo()   # con el mouse quieto, para que esa carga no se note
+            # quieto: 8 lecturas por segundo; en movimiento: 60
+            time.sleep(1 / 60 if ahora - movido < 1 else 1 / 8)
+    finally:
+        for _ in range(10 if falta else 0):   # que no se quede grande si Hyprland está ocupado
+            if completo():
+                break
+            time.sleep(0.2)
+
+
+if __name__ == "__main__":
+    que = sys.argv[1] if len(sys.argv) > 1 else ""
+    if que == "aplicar":
+        aplicar()
+    elif que == "vigilar":
+        vigilar()
+    elif que == "importar" and len(sys.argv) == 3:
+        try:
+            print("\n".join(importar(os.path.abspath(sys.argv[2]))))
+        except Exception as ex:
+            sys.exit(str(ex))
+    elif que == "agitar" and sys.argv[2:] in (["on"], ["off"]):
+        agitar(sys.argv[2] == "on")
+    else:
+        sys.exit("uso: puntero aplicar | importar <archivo o carpeta> | vigilar | agitar on|off")

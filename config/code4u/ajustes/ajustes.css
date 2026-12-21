@@ -91,3 +91,13 @@ popover entry, popover searchentry { background: #0d0f24; color: #f2ead8; border
 
 scrollbar { background: transparent; border: none; }
 scrollbar slider { background: #2a2f5e; border-radius: 6px; min-width: 6px; }
+
+/* Puntero */
+.estilos { background: transparent; }
+.estilos > flowboxchild {
+  background: #22264f; border: 2px solid transparent; border-radius: 10px; padding: 12px 10px; margin: 4px;
+}
+.estilos > flowboxchild:hover { background: #2a2f5e; }
+.estilos > flowboxchild:selected { background: #2a2f5e; border-color: #e33a8e; }
+.estilos label { font-weight: 600; }
+.figura { background: #22264f; border-radius: 10px; padding: 6px; }

@@ -23,6 +23,8 @@
 | Launcher | rofi / fuzzel | `config/rofi/`, `config/fuzzel/` |
 | Editor | Neovim (LazyVim) | `config/nvim/` |
 | Discord | Vencord (Vesktop) quickCss | `config/vesktop/settings/quickCss.css` |
+| Discord inactivo | según toda la compu (opcional: ciérralo y corre `instalar`) | `config/code4u/discord/` |
+| Puntero | estilo, tamaño, figuras propias y «agrandar al agitarlo» | `config/code4u/puntero/` (Ajustes → Puntero) |
 | Apps GTK / Qt | adw-gtk3-dark + colores CODE4U · qt6ct Fusion | `config/gtk-*/`, `config/qt6ct/` |
 | Extras | sonidos, OSD de volumen/brillo, capturas, portapapeles | `config/code4u/` |
 

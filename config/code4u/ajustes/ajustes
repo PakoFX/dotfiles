@@ -2,15 +2,16 @@
 # Ajustes del sistema (CODE4U). Una sección por tema; cada opción dice qué cambia.
 #   ajustes            → abre la app (si ya está abierta, la trae al frente)
 #   ajustes <sección>  → abre directo en una sección: red, bluetooth, sonido, pantalla, apariencia,
-#                        entrada, energia, avisos, fecha, atajos, sistema
+#                        entrada, puntero, energia, avisos, fecha, atajos, sistema
 # Dónde se guarda cada cosa:
 #   teclado/mouse/touchpad → ~/.local/state/code4u/entrada (lo lee hyprland.lua)
+#   puntero del mouse      → puntero/puntero
 #   luz nocturna           → ~/.config/hypr/hyprsunset.conf
 #   tiempos de inactividad → ~/.config/hypr/hypridle.conf
 #   tamaño de la barra     → barra/tamano
 #   transparencia          → wall/vidrio      ·  reloj 12/24 h → reloj formato
 # Colores en ajustes.css (plantilla en ~/dotfiles/.plantillas-tema).
-import functools, json, os, re, shlex, subprocess, sys, threading
+import functools, importlib.machinery, importlib.util, json, os, re, shlex, subprocess, sys, threading
 
 # Un solo cambio de configuración a la vez (si mueves rápido un control, los hilos no se pisan
 # ni arrancan dos hypridle/hyprsunset).
@@ -111,6 +112,18 @@ def guardar_entrada(e):
         "hl.config({input={repeat_delay=%s, repeat_rate=%s, sensitivity=%s, touchpad={natural_scroll=%s, "
         "tap_to_click=%s, disable_while_typing=%s}}})" % tuple(lua(e[k]) for k in (
             "repeat_delay", "repeat_rate", "sensitivity", "natural_scroll", "tap_to_click", "disable_while_typing")))
+
+
+# ---------- puntero (la lógica vive en puntero/puntero, un script sin extensión .py)
+def cargar_puntero():
+    cargador = importlib.machinery.SourceFileLoader("puntero", os.path.join(CODE4U, "puntero/puntero"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("puntero", cargador))
+    antes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        cargador.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = antes
+    return mod
 
 
 # ---------- luz nocturna (hyprsunset)
@@ -417,6 +430,7 @@ SECCIONES = [
     ("pantalla", "󰃟", "Pantalla", "Brillo, luz nocturna (pantalla más cálida en la noche) y monitores."),
     ("apariencia", "󰏘", "Apariencia", "Fondo de pantalla, colores, transparencia de ventanas y tema de las apps."),
     ("entrada", "󰌌", "Teclado y mouse", "Qué tan rápido repiten las teclas, velocidad del mouse y gestos del touchpad."),
+    ("puntero", "󰇀", "Puntero", "Cómo se ve el puntero del mouse: color, tamaño y cada figura (flecha, mano, texto, precisión…)."),
     ("energia", "󰁹", "Energía y batería", "Modo de rendimiento, batería y qué pasa cuando no usas la compu."),
     ("avisos", "󰂚", "Notificaciones", "No molestar y los sonidos de la interfaz."),
     ("fecha", "󰥔", "Fecha y hora", "Reloj de 12 o 24 horas y zona horaria."),
@@ -896,7 +910,7 @@ def main():
             self.blur = self.interruptor(lambda on: lanzar(os.path.join(CODE4U, "wall/vidrio"), "blur", "on" if on else "off"))
             self.fila(g, "Desenfocar el fondo", "Difumina lo que se ve detrás de las ventanas; ayuda a leer.", self.blur)
             g = self.grupo("Tema de las apps")
-            self.fila(g, "Apps GTK", "Tema, íconos, cursor y fuente de apps como el explorador o la calculadora.",
+            self.fila(g, "Apps GTK", "Tema, íconos y fuente de apps como el explorador o la calculadora.",
                       boton("Abrir", lambda: lanzar("nwg-look")))
             self.fila(g, "Apps Qt", "Lo mismo para apps hechas en Qt (por ejemplo, ONLYOFFICE o VLC).",
                       boton("Abrir", lambda: lanzar("qt6ct")))
@@ -958,6 +972,244 @@ def main():
             self.tap.set_active(e["tap_to_click"])
             self.dwt.set_active(e["disable_while_typing"])
             self.bloqueo = False
+
+    class Puntero(Pagina):
+        """Los cambios van por trabajo() (en orden); mientras haya uno en curso no se vuelve a leer el estado."""
+
+        def __init__(self, *a):
+            super().__init__(*a)
+            self.p = p = cargar_puntero()
+            self.temas = []
+            self.actual = ""
+            self.ids_fig = {}     # figura → ids de su lista
+            self.pendientes = 0
+            self.fallo = ""
+            self.aviso = etiqueta("", "nota", envolver=True)
+
+            self.grupo_estilo = self.grupo("Estilo")
+            self.estilos = Gtk.FlowBox(homogeneous=True, min_children_per_line=2, max_children_per_line=4)
+            self.estilos.add_css_class("estilos")
+            self.estilos.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            self.estilos.connect("child-activated", lambda _f, h: self.aplicar({"tema": h.tema}))
+            self.grupo_estilo.append(self.estilos)
+            self.contenido.append(self.aviso)
+            self.aviso.set_visible(False)
+
+            g = self.grupo("Tus propios punteros")
+            b = caja(False, 8)
+            b.append(boton("Archivo…", lambda: self.escoger(self.importar, "Tema de punteros descargado", [
+                ("Temas comprimidos", ["zip", "gz", "tgz", "xz", "txz", "zst", "bz2", "tar", "7z", "rar"])]), "primario"))
+            b.append(boton("Carpeta…", lambda: self.escoger(self.importar, "Carpeta del tema", None)))
+            self.fila(g, "Agregar un tema descargado", "Sirven los de Linux (XCursor) y los de Windows (.cur y .ani), "
+                      "en .zip, .tar.gz, .7z… sin descomprimir. Aparece arriba, en Estilo.", b)
+            self.fila(g, "Buscar punteros", "Abre gnome-look.org, donde hay cientos gratis. Descarga uno y agrégalo aquí.",
+                      boton("Abrir página", lambda: lanzar("xdg-open", "https://www.gnome-look.org/browse?cat=107&ord=rating")))
+            self.f_quitar = self.fila(g, "Borrar el tema elegido", "Solo se pueden borrar los que tú agregaste.",
+                                      boton("Borrar", lambda: self.hacer(functools.partial(p.quitar, self.actual))))
+            self.f_quitar.set_visible(False)
+
+            g = self.grupo("Tamaño")
+            sel, self.p_tam = self.opciones(["Normal", "Mediano", "Grande", "Muy grande"],
+                                            lambda i: self.aplicar({"tamano": p.TAMANOS[i]}))
+            self.fila(g, "Tamaño del puntero", "Algunas apps que ya estaban abiertas lo toman al volver a abrirlas.", sel)
+
+            g = self.grupo("Encontrar el puntero")
+            self.agitar = self.interruptor(p.agitar)
+            self.fila(g, "Agrandar al agitarlo", "Mueve el mouse rápido de un lado a otro y el puntero se hace grande "
+                      "un momento para que lo encuentres.", self.agitar)
+            esfuerzos = list(p.ESFUERZOS)
+            sel, self.p_esfuerzo = self.opciones(["Muy poco", "Poco", "Normal", "Mucho"],
+                                                 lambda i: self.aplicar({"esfuerzo": esfuerzos[i]}))
+            self.fila(g, "Qué tanto hay que agitarlo", "Si crece sin querer, elige «Mucho»; si te cuesta que crezca, «Poco».", sel)
+            sel, self.p_grande = self.opciones(["Grande", "Muy grande", "Enorme"],
+                                               lambda i: self.aplicar({"grande": p.GRANDES[i]}))
+            self.fila(g, "Qué tanto crece", "", sel)
+
+            self.g_fig = self.grupo("Cada figura por separado")
+            self.figuras = {}
+            self.borrar_fig = {}
+            for k, (nombre, cuando, nombres) in p.FIGURAS.items():
+                lado = caja(False, 12)
+                img = Gtk.Picture(can_shrink=True, valign=Gtk.Align.CENTER)
+                img.set_size_request(40, 40)
+                img.add_css_class("figura")
+                dd = Gtk.DropDown()
+                dd.set_size_request(170, -1)
+                dd.set_valign(Gtk.Align.CENTER)
+                dd.connect("notify::selected", lambda w, _p, k=k: None if self.bloqueo else self.elegir_figura(k, w))
+                lado.append(img)
+                lado.append(dd)
+                mio = boton("Archivo…", lambda k=k, n=nombre: self.escoger(
+                    lambda ruta: self.hacer(lambda: p.importar_figura(ruta, k)), f"Puntero para «{n}»",
+                    [("Punteros e imágenes", ["cur", "ani", "png"]), ("Todos los archivos", None)]))
+                mio.set_tooltip_text("Usar un .cur, .ani o .png tuyo")
+                lado.append(mio)
+                # solo se ve si la figura elegida es un archivo tuyo
+                borrar = boton("Borrar", lambda k=k: self.borrar_figura(k))
+                borrar.set_tooltip_text("Borrar este archivo de la lista")
+                borrar.set_visible(False)
+                lado.append(borrar)
+                self.borrar_fig[k] = borrar
+                f = self.fila(self.g_fig, nombre, cuando, lado)
+                f.set_cursor_from_name(nombres[0])   # pasar el mouse por la fila enseña esa figura
+                self.figuras[k] = (img, dd)
+            self.fila(self.g_fig, "Quitar los cambios", "Todas las figuras vuelven a ser las del estilo elegido.",
+                      boton("Restablecer", lambda: self.aplicar({k: None for k in p.FIGURAS})))
+            self.nota("Pasa el mouse sobre cada fila para probar su figura. La velocidad del puntero está en "
+                      "«Teclado y mouse». Los temas de cursor que instales con pacman también aparecen aquí.")
+
+        def escoger(self, luego, titulo, filtros):
+            """Diálogo de archivos; filtros None = carpeta. luego(ruta) solo si eligió algo."""
+            d = Gtk.FileDialog(title=titulo)
+            descargas = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+            if descargas and os.path.isdir(descargas):
+                d.set_initial_folder(Gio.File.new_for_path(descargas))
+            if filtros:
+                modelo = Gio.ListStore.new(Gtk.FileFilter)
+                for nombre, sufijos in filtros:
+                    f = Gtk.FileFilter()
+                    f.set_name(nombre)
+                    if sufijos is None:
+                        f.add_pattern("*")
+                    for x in sufijos or []:
+                        f.add_suffix(x)
+                    modelo.append(f)
+                d.set_filters(modelo)
+
+            def listo(d, res):
+                try:
+                    a = d.open_finish(res) if filtros else d.select_folder_finish(res)
+                except GLib.Error:   # canceló
+                    return
+                if a and a.get_path():
+                    luego(a.get_path())
+            (d.open if filtros else d.select_folder)(self.raiz.get_root(), None, listo)
+
+        def importar(self, ruta):
+            self.hacer(lambda: self.p.importar(ruta), "Agregando tus punteros…")
+
+        def elegir_figura(self, k, dd):
+            i, ids = dd.get_selected(), self.ids_fig.get(k, [])
+            self.aplicar({k: ids[i - 1] if 0 < i <= len(ids) else None})
+
+        def borrar_figura(self, k):
+            i, ids = self.figuras[k][1].get_selected(), self.ids_fig.get(k, [])
+            if 0 < i <= len(ids) and ids[i - 1].startswith(self.p.PROPIO):
+                self.figuras[k][1].set_sensitive(False)   # que no se vuelva a elegir lo que se está borrando
+                self.hacer(functools.partial(self.p.quitar, ids[i - 1]))
+
+        def aplicar(self, cambios):
+            nuevo = any(v in self.p.COLORES and not self.p.carpeta(v) for v in cambios.values())
+            self.hacer(lambda: self.p.aplicar(cambios),
+                       "Preparando ese color por primera vez; tarda unos segundos…" if nuevo else None)
+
+        def hacer(self, fn, mensaje=None):
+            if self.bloqueo:
+                return
+            self.gen += 1   # una lectura que ya iba en camino trae datos viejos
+            self.pendientes += 1
+            for b in (self.f_quitar, *self.borrar_fig.values()):   # hasta saber qué quedó puesto
+                b.set_sensitive(False)
+            if mensaje:
+                self.aviso.set_text(mensaje)
+                self.aviso.set_visible(True)
+
+            def correr():
+                error = ""
+                try:
+                    fn()
+                except Exception as ex:
+                    # los NoSirve traen un mensaje para el usuario; los demás van al registro
+                    error = str(ex) if type(ex).__name__ == "NoSirve" else "No se pudo aplicar un cambio; se quedó lo anterior."
+                    print(f"ajustes: puntero: {ex!r}", file=sys.stderr)
+                GLib.idle_add(listo, error)
+
+            def listo(error):
+                self.pendientes -= 1
+                self.fallo = self.fallo or error
+                if not self.pendientes:
+                    self.aviso.set_text(self.fallo)
+                    self.aviso.set_visible(bool(self.fallo))
+                    self.fallo = ""
+                    self.mostrar()
+                return False
+            trabajo(correr)
+
+        def textura(self, img):
+            if not img:
+                return None
+            w, h, px = img
+            return Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED, GLib.Bytes.new(px), w * 4)
+
+        def mostrar(self):
+            if self.pendientes:   # al terminar se vuelve a llamar
+                return
+            p = self.p
+
+            def leer():
+                e, temas = p.leer(), p.temas()
+
+                def m(tema, figura):
+                    try:
+                        return p.muestra(tema, figura)
+                    except Exception:   # un tema dañado no tira la sección
+                        return None
+                nuevas = {} if temas == self.temas else {
+                    t: [m(t, k) for k in ("flecha", "mano", "texto", "precision")] for t, _ in temas}
+                listas = {k: temas + p.propios(k) for k in p.FIGURAS}
+                return e, temas, nuevas, listas, p.importado(e["tema"]), {k: m(e.get(k) or e["tema"], k) or m(e["tema"], k) for k in p.FIGURAS}
+
+            def pintar(r):
+                try:
+                    dibujar(r)
+                finally:
+                    self.bloqueo = False
+
+            def dibujar(r):
+                e, temas, nuevas, listas, mio, figs = r
+                self.actual = e["tema"]
+                self.f_quitar.set_visible(mio)
+                self.f_quitar.set_sensitive(True)
+                self.bloqueo = True
+                if nuevas:
+                    self.temas = temas
+                    self.estilos.remove_all()
+                    for t, nombre in temas:
+                        b = caja(True, 8)
+                        fila = caja(False, 6)
+                        fila.set_halign(Gtk.Align.CENTER)
+                        for x in map(self.textura, nuevas[t]):
+                            if x:
+                                i = Gtk.Picture.new_for_paintable(x)
+                                i.set_size_request(28, 28)
+                                fila.append(i)
+                        b.append(fila)
+                        b.append(etiqueta(nombre, x=0.5))
+                        h = Gtk.FlowBoxChild()
+                        h.set_child(b)
+                        h.tema = t
+                        self.estilos.append(h)
+                ids = [t for t, _ in temas]
+                if e["tema"] in ids:
+                    self.estilos.select_child(self.estilos.get_child_at_index(ids.index(e["tema"])))
+                for k, (img, dd) in self.figuras.items():
+                    img.set_paintable(self.textura(figs[k]))
+                    suyos = [t for t, _ in listas[k]]
+                    if suyos != self.ids_fig.get(k):
+                        self.ids_fig[k] = suyos
+                        dd.set_model(Gtk.StringList.new(["Igual que el estilo"] + [n for _, n in listas[k]]))
+                    dd.set_selected(suyos.index(e[k]) + 1 if e.get(k) in suyos else 0)
+                    self.borrar_fig[k].set_visible(e.get(k, "").startswith(p.PROPIO))
+                    self.borrar_fig[k].set_sensitive(True)
+                    dd.set_sensitive(True)
+                cerca = lambda l, v: min(range(len(l)), key=lambda i: abs(l[i] - v))
+                self.p_tam(cerca(p.TAMANOS, e["tamano"]))
+                self.p_esfuerzo(list(p.ESFUERZOS).index(e["esfuerzo"]))
+                self.p_grande(cerca(p.GRANDES, e["grande"]))
+                self.bloqueo = True   # poner() lo apaga
+                self.agitar.set_active(e["agitar"] == "on")
+                self.bloqueo = False
+            self.cargar(leer, pintar)
 
     TIEMPOS = [(0, "Nunca"), (60, "1 minuto"), (120, "2 minutos"), (180, "3 minutos"), (240, "4 minutos"),
                (300, "5 minutos"), (360, "6 minutos"), (600, "10 minutos"), (900, "15 minutos"),
@@ -1142,7 +1394,7 @@ def main():
             self.cargar(info_sistema, pintar)
 
     CLASES = {"red": Red, "bluetooth": Bluetooth, "sonido": Sonido, "pantalla": Pantalla, "apariencia": Apariencia,
-              "entrada": Entrada, "energia": Energia, "avisos": Avisos, "fecha": Fecha, "atajos": Atajos,
+              "entrada": Entrada, "puntero": Puntero, "energia": Energia, "avisos": Avisos, "fecha": Fecha, "atajos": Atajos,
               "sistema": Sistema}
 
     # ============================================================ armado

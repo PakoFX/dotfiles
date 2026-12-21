@@ -96,6 +96,8 @@ if command -v gsettings >/dev/null; then
   gsettings set org.gnome.desktop.interface icon-theme Papirus-code4u
   gsettings set org.gnome.desktop.interface cursor-theme code4u
   gsettings set org.gnome.desktop.interface cursor-size 24
+  # si ya elegiste otro puntero en Ajustes → Puntero, se respeta
+  [ -f "$HOME/.local/state/code4u/puntero" ] && "$DOTS/config/code4u/puntero/puntero" aplicar || true
   gsettings set org.gnome.desktop.interface font-name 'Noto Sans 10'
   gsettings set org.gnome.desktop.interface monospace-font-name 'MartianMono Nerd Font 10'
 fi
