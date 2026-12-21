@@ -1,0 +1,11 @@
+// CODE4U: deja que tu usuario (grupo wheel, sesión local activa) prenda y apague
+// nvidia-powerd sin contraseña. Lo usa ~/.config/code4u/nvidia-boost para activar el
+// Dynamic Boost solo con MODO en MAX (performance). Solo ese servicio y solo start/stop.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "nvidia-powerd.service" &&
+        (action.lookup("verb") == "start" || action.lookup("verb") == "stop") &&
+        subject.isInGroup("wheel") && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

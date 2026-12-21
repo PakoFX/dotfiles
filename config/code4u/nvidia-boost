@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# CODE4U · Dynamic Boost de NVIDIA (nvidia-powerd) solo para jugar.
+# Con MODO en MAX (perfil performance) se prende; en BAL o ECO se apaga
+# (así no gasta CPU todo el día). Se queda escuchando los cambios de perfil.
+# Necesita la regla hardware/nvidia/50-code4u-nvidia-powerd.rules (start/stop sin contraseña);
+# ./install.sh --system la pone si detecta nvidia-powerd. Sin NVIDIA, se sale solo.
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/code4u-nvidia-boost.lock"
+exec 9>"$LOCK"
+flock -n 9 || exit 0   # ya hay uno corriendo
+systemctl cat nvidia-powerd.service >/dev/null 2>&1 || exit 0   # sin NVIDIA no hay nada que hacer
+
+PP="net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile"
+ajustar(){
+  perfil=$(busctl get-property $PP 2>/dev/null | cut -d'"' -f2)
+  if [ "$perfil" = performance ]; then
+    systemctl is-active -q nvidia-powerd || systemctl --no-ask-password start nvidia-powerd
+  else
+    systemctl is-active -q nvidia-powerd && systemctl --no-ask-password stop nvidia-powerd
+  fi
+}
+
+ajustar
+gdbus monitor --system --dest net.hadess.PowerProfiles --object-path /net/hadess/PowerProfiles 2>/dev/null |
+while read -r linea; do
+  case "$linea" in *ActiveProfile*) ajustar ;; esac
+done

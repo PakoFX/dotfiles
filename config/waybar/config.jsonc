@@ -6,7 +6,7 @@
   "spacing": 0,
   "modules-left": ["custom/brand", "hyprland/workspaces", "mpris", "custom/cava"],
   "modules-center": ["custom/dep"],
-  "modules-right": ["tray", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "memory", "battery", "power-profiles-daemon", "custom/notif", "custom/power"],
+  "modules-right": ["tray", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "memory", "battery", "power-profiles-daemon", "custom/fan", "custom/notif", "custom/power"],
 
   "custom/brand": {
     "format": "CODE4U",
@@ -154,6 +154,15 @@
     "format-icons": { "default": "BAL", "performance": "MAX", "balanced": "BAL", "power-saver": "ECO" },
     "tooltip-format": "Perfil: {profile} · clic para cambiar",
     "justify": "right"
+  },
+
+  "custom/fan": {               // solo en laptops HP (hp-wmi); en las demás no aparece
+    "exec": "~/.config/code4u/fan status",
+    "return-type": "json",
+    "interval": 5,
+    "signal": 13,                // se refresca al cambiar con clic (pkill -RTMIN+13 waybar)
+    "justify": "right",
+    "on-click": "~/.config/code4u/fan toggle"
   },
 
   "custom/notif": {

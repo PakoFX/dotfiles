@@ -71,7 +71,7 @@ tooltip label { color: @fg; }
 }
 
 /* módulos: etiqueta chiquita arriba, valor abajo */
-#network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #memory, #battery, #power-profiles-daemon {
+#network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #memory, #battery, #power-profiles-daemon, #custom-fan {
   padding: 0 9px;
   font-size: 11px;
 }
@@ -81,6 +81,9 @@ tooltip label { color: @fg; }
 /* CEL: verde mientras carga, rojo con poca batería */
 #custom-cel.cargando { color: @green; }
 #custom-cel.bajo { color: @warn; }
+/* FAN: rosa al máximo, verde en silencio */
+#custom-fan.max { color: @accent; }
+#custom-fan.silencio { color: @green; }
 #power-profiles-daemon.performance { color: @accent; }
 #power-profiles-daemon.power-saver { color: @green; }
 #pulseaudio.muted, #network.disconnected { color: @warn; }

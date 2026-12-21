@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# CODE4U · ventiladores de laptops HP (driver hp-wmi: Victus, Omen…) — uso: fan [status|toggle]
+# En otras computadoras no imprime nada y el módulo FAN no aparece en la barra.
+# El driver solo deja dos modos al ventilador: pwm1_enable 2 = automático, 0 = al máximo
+# (no hay velocidad a mano). SILENCIO = automático + perfil de energía «ahorro»
+# (power-saver): la laptop limita la potencia, calienta menos y el ventilador gira más bajo.
+# Clic: AUTO → SILENCIO → MAX → AUTO. Escribir necesita la regla udev
+# hardware/hp/91-code4u-fans.rules (./install.sh --system la pone si detecta la laptop HP).
+H=""
+for d in /sys/class/hwmon/hwmon*; do [ "$(cat "$d/name" 2>/dev/null)" = hp ] && H="$d" && break; done
+[ -n "$H" ] || { echo '{"text":"","class":"none"}'; exit 0; }
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/code4u"
+ANTES="$STATE/fan-perfil-antes"   # perfil de energía que había antes de entrar a SILENCIO
+PEND="${XDG_RUNTIME_DIR:-/tmp}/code4u-fan-pendiente"   # lo que la barra muestra mientras el firmware aplica el cambio
+mode=$(cat "$H/pwm1_enable")
+# busctl en vez de powerprofilesctl: responde en 2 ms (powerprofilesctl arranca Python, ~80 ms)
+perfil_get(){ busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null | cut -d'"' -f2; }
+perfil_set(){ busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile s "$1"; }
+perfil=$(perfil_get)
+lbl="<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>FAN</span>"
+
+pwm(){ echo "$1" > "$H/pwm1_enable" 2>/dev/null || { notify-send -a OSD -u critical "VENTILADORES" "Sin permiso: falta la regla udev (./install.sh --system)"; exit 1; }; }
+
+# SILENCIO no es un estado aparte: es «automático + perfil ahorro (ECO)». Así FAN y MODO nunca se contradicen:
+# si pones ECO en MODO, FAN dice SILENCIO, y si quitas ECO, FAN regresa a AUTO.
+case "${1:-status}" in
+  toggle)
+    mkdir -p "$STATE"
+    if [ "$mode" = 0 ]; then                              # MAX → AUTO
+      pwm 2; msg="Automático"; nuevo=AUTO; lento=""
+    elif [ "$perfil" = power-saver ]; then                # SILENCIO → MAX (regresa el perfil de antes)
+      prev=$(cat "$ANTES" 2>/dev/null)
+      case "$prev" in balanced|performance) ;; *) prev=balanced ;; esac
+      pwm 0; msg="Al máximo"; nuevo=MAX; lento="$prev"
+    else                                                  # AUTO → SILENCIO
+      echo "$perfil" > "$ANTES"
+      nuevo=SILENCIO; lento=power-saver; msg="Silencio: modo ahorro (ECO), la laptop calienta menos"
+    fi
+    # el perfil de energía tarda ~350 ms (lo aplica el firmware): la barra cambia ya y el perfil se pone detrás
+    if [ -n "$lento" ]; then
+      echo "$nuevo" > "$PEND"
+      pkill -RTMIN+13 waybar
+      ( perfil_set "$lento"; rm -f "$PEND"; pkill -RTMIN+13 waybar ) &
+    else
+      pkill -RTMIN+13 waybar
+    fi
+    notify-send -a OSD "VENTILADORES" "$msg" &
+    wait ;;
+  *)
+    r1=$(cat "$H/fan1_input"); r2=$(cat "$H/fan2_input")
+    t=""; [ -f "$PEND" ] && [ -n "$(find "$PEND" -newermt '-3 seconds' 2>/dev/null)" ] && t=$(cat "$PEND")
+    if [ -n "$t" ]; then c=$(echo "$t" | tr 'A-Z' 'a-z')
+    elif [ "$mode" = 0 ]; then t="MAX"; c="max"; elif [ "$perfil" = power-saver ]; then t="SILENCIO"; c="silencio"; else t="AUTO"; c="auto"; fi
+    printf '{"text":"%s\\n%s","class":"%s","tooltip":"Ventiladores: %s / %s RPM · clic: AUTO → SILENCIO → MAX\\nSILENCIO = modo ECO"}\n' "$lbl" "$t" "$c" "$r1" "$r2" ;;
+esac

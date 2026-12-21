@@ -106,6 +106,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/code4u/bt/bt servicio")         -- Bluetooth (también acepta emparejamientos y archivos)
     hl.exec_cmd("kdeconnectd")                             -- KDE Connect: notificaciones, archivos y batería del cel
     hl.exec_cmd("~/.config/code4u/cel/cel servicio")       -- panel CEL
+    hl.exec_cmd("~/.config/code4u/nvidia-boost")           -- NVIDIA: Dynamic Boost solo con MODO en MAX (sin NVIDIA no hace nada)
     hl.exec_cmd("udiskie --automount --notify --tray")   -- monta USBs solito
     hl.exec_cmd("~/.config/code4u/sfx/usbwatch")
     hl.exec_cmd("command -v cliphist >/dev/null && wl-paste --type text --watch cliphist store")

@@ -1,0 +1,4 @@
+# CODE4U · laptops HP (hp-wmi): deja que el grupo wheel cambie el modo de los ventiladores
+# (2 = automático, 0 = al máximo) sin sudo. Lo usa ~/.config/code4u/fan.
+# ./install.sh --system la copia a /etc/udev/rules.d/ solo si detecta el driver hp-wmi
+ACTION=="add|change", SUBSYSTEM=="hwmon", ATTR{name}=="hp", RUN+="/bin/sh -c 'chgrp wheel /sys%p/pwm1_enable; chmod g+w /sys%p/pwm1_enable'"

@@ -52,6 +52,12 @@ for d in "$DOTS"/config/*; do
   esac
 done
 link "$DOTS/home/.zshrc" "$HOME/.zshrc"
+
+say "Extras según tu hardware (hardware/README.md)"
+if command -v vainfo >/dev/null && vainfo >/dev/null 2>&1; then   # video por hardware
+  link "$DOTS/hardware/vaapi/vesktop-flags.conf" "$HOME/.config/vesktop-flags.conf"
+  command -v brave >/dev/null && link "$DOTS/hardware/vaapi/brave-flags.conf" "$HOME/.config/brave-flags.conf"
+fi
 for f in "$DOTS"/home/.local/share/applications/*.desktop; do   # lanzadores (Fondos de pantalla)
   link "$f" "$HOME/.local/share/applications/$(basename "$f")"
 done
@@ -103,6 +109,16 @@ if [ ! -f "$HOME/.config/hypr/wall/code4u-loop.mp4" ] && command -v uv >/dev/nul
 fi
 
 if [ $SYS = 1 ]; then
+  # laptops HP (hp-wmi): FAN sin sudo
+  if grep -qx hp /sys/class/hwmon/hwmon*/name 2>/dev/null; then
+    sudo install -Dm644 "$DOTS/hardware/hp/91-code4u-fans.rules" /etc/udev/rules.d/91-code4u-fans.rules
+    sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hwmon
+  fi
+  # NVIDIA con Dynamic Boost: nvidia-powerd solo con MODO en MAX (config/code4u/nvidia-boost)
+  if systemctl cat nvidia-powerd.service >/dev/null 2>&1; then
+    sudo install -Dm644 "$DOTS/hardware/nvidia/50-code4u-nvidia-powerd.rules" /etc/polkit-1/rules.d/50-code4u-nvidia-powerd.rules
+    sudo systemctl disable --now nvidia-powerd
+  fi
   say "Sistema (sudo): greetd, servicios, teclado latam"
   sudo install -m644 "$DOTS/system/greetd/config.toml" /etc/greetd/config.toml
   sudo systemctl enable greetd
