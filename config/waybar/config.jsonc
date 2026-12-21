@@ -75,7 +75,7 @@
   "custom/bt": {
     "exec": "~/.config/code4u/bt/bt barra",
     "return-type": "json",
-    "interval": 10,
+    "interval": 30,   // conectar/desconectar desde el panel la actualiza al instante (señal 10)
     "signal": 10,                // se refresca al conectar/desconectar desde el panel (pkill -RTMIN+10 waybar)
     "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>BT</span>\n{}",
     "justify": "right",

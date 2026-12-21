@@ -10,6 +10,7 @@
 #   reloj formato [12|24] → cambia entre 12 y 24 horas (sin número, alterna); clic derecho en la hora
 # Las alarmas viven en ~/.local/state/code4u/alarmas.json.
 import datetime as dt, json, os, signal, subprocess, sys, threading, time, uuid
+import contextlib, fcntl
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -38,9 +39,18 @@ def cargar():
         return []
 
 
+@contextlib.contextmanager
+def bloqueo():
+    """Candado para leer-cambiar-guardar las alarmas: el panel, el timer y «Posponer» no se pisan."""
+    os.makedirs(STATE, exist_ok=True)
+    with open(DATA + ".lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def guardar(alarmas):
     os.makedirs(STATE, exist_ok=True)
-    tmp = DATA + ".tmp"
+    tmp = f"{DATA}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w") as f:
         json.dump(alarmas, f, ensure_ascii=False, indent=1)
     os.replace(tmp, DATA)
@@ -175,6 +185,11 @@ def barra():
 
 
 def revisar():
+    with bloqueo():
+        _revisar()
+
+
+def _revisar():
     ahora = dt.datetime.now().replace(second=0, microsecond=0)
     alarmas = cargar()
     cambio = False
@@ -190,6 +205,16 @@ def revisar():
         for t in candidatas:
             # suena si ya llegó su minuto, hace menos de 3 min (por si el timer se atrasó) y no ha sonado
             if t <= ahora < t + dt.timedelta(minutes=3) and a.get("ultima") != t.isoformat(timespec="minutes"):
+                # primero se lanza el sonido; si no se pudo, la alarma no se marca y el siguiente minuto se reintenta
+                try:
+                    lanzada = subprocess.run(["systemd-run", "--user", "--collect", "--quiet",
+                                              f"--unit=alarma-{a['id']}-{int(time.time())}",
+                                              os.path.realpath(__file__), "sonar", json.dumps(a, ensure_ascii=False)],
+                                             timeout=15).returncode == 0
+                except (OSError, subprocess.TimeoutExpired):
+                    lanzada = False
+                if not lanzada:
+                    break
                 a["ultima"] = t.isoformat(timespec="minutes")
                 if not a.get("dias"):
                     if a.get("pospuesta"):
@@ -197,8 +222,6 @@ def revisar():
                     else:
                         a["activa"] = False
                 cambio = True
-                subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit=alarma-{a['id']}-{int(time.time())}",
-                                os.path.realpath(__file__), "sonar", json.dumps(a, ensure_ascii=False)])
                 break
     if cambio:
         guardar(alarmas)
@@ -233,9 +256,10 @@ def sonar(arg):
         t = dt.datetime.now() + dt.timedelta(minutes=POSPONER_MIN)
         b = nueva(t.hour, t.minute, [], a.get("etiqueta", ""), pospuesta=True)
         b["fecha"] = t.date().isoformat()
-        alarmas = cargar()
-        alarmas.append(b)
-        guardar(alarmas)
+        with bloqueo():
+            alarmas = cargar()
+            alarmas.append(b)
+            guardar(alarmas)
 
 
 # ---------------------------------------------------------------- ventanas (GTK4 + layer shell)
@@ -571,26 +595,29 @@ def servicio(primero=None):
                 lista.append(fila)
 
         def cambiar(i, on):
-            alarmas = cargar()
-            for a in alarmas:
-                if a["id"] == i:
-                    a["activa"] = on
-                    if on and not a.get("dias") and not proxima(a):
-                        h, m = hora_de(a)   # alarma de una vez que ya pasó: se mueve a la siguiente
-                        a["fecha"] = nueva(h, m, [], "")["fecha"]
-            guardar(alarmas)
+            with bloqueo():
+                alarmas = cargar()
+                for a in alarmas:
+                    if a["id"] == i:
+                        a["activa"] = on
+                        if on and not a.get("dias") and not proxima(a):
+                            h, m = hora_de(a)   # alarma de una vez que ya pasó: se mueve a la siguiente
+                            a["fecha"] = nueva(h, m, [], "")["fecha"]
+                guardar(alarmas)
             GLib.idle_add(lambda: pintar() and False)
             return False
 
         def borrar(i):
-            guardar([a for a in cargar() if a["id"] != i])
+            with bloqueo():
+                guardar([a for a in cargar() if a["id"] != i])
             pintar()
 
         def crear(*_):
             sel = [i for i, b in enumerate(dias) if b.get_active()]
-            alarmas = cargar()
-            alarmas.append(nueva(hora24(), int(mm.get_value()), sel, nombre.get_text()))
-            guardar(alarmas)
+            with bloqueo():
+                alarmas = cargar()
+                alarmas.append(nueva(hora24(), int(mm.get_value()), sel, nombre.get_text()))
+                guardar(alarmas)
             nombre.set_text("")
             for b in dias:
                 b.set_active(False)

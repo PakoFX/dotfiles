@@ -144,6 +144,9 @@ def main():
     colores_on = os.path.exists(colores) and open(colores).read().strip() == "on"
     targets.append("colores")
     entries.append(f"󰏘  COLORES SEGÚN EL FONDO  ·  {'sí' if colores_on else 'no (tema CODE4U)'}")
+    targets.append("pausa")
+    entries.append("󰐊  ANIMACIÓN  ·  en pausa (reanudar)" if read("pausa", "no") == "si"
+                   else "󰏤  ANIMACIÓN  ·  pausar (menos calor y batería)")
     targets.append("steam")
     entries.append("󰓓  BUSCAR MÁS EN STEAM")
 
@@ -161,6 +164,9 @@ def main():
         return
     if target == "vidrio":
         vidrio_menu()
+        return
+    if target == "pausa":
+        subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "pausa")])
         return
     if target == "colores":
         subprocess.run([os.path.join(HERE, "theme"), "off" if colores_on else "on"])

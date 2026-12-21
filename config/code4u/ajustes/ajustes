@@ -10,7 +10,19 @@
 #   tamaño de la barra     → barra/tamano
 #   transparencia          → wall/vidrio      ·  reloj 12/24 h → reloj formato
 # Colores en ajustes.css (plantilla en ~/dotfiles/.plantillas-tema).
-import json, os, re, shlex, subprocess, sys, threading
+import functools, json, os, re, shlex, subprocess, sys, threading
+
+# Un solo cambio de configuración a la vez (si mueves rápido un control, los hilos no se pisan
+# ni arrancan dos hypridle/hyprsunset).
+CANDADO = threading.RLock()
+
+
+def serial(fn):
+    @functools.wraps(fn)
+    def envuelta(*a, **k):
+        with CANDADO:
+            return fn(*a, **k)
+    return envuelta
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -44,11 +56,23 @@ def ok(*args, timeout=10):
     except (OSError, subprocess.TimeoutExpired):
         return False
 
+def recoger(p, limite=None):
+    """Espera al hijo en otro hilo para que no quede zombi; con límite, lo cierra si se cuelga."""
+    def esperar():
+        try:
+            p.wait(timeout=limite)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    threading.Thread(target=esperar, daemon=True).start()
+    return p
+
+
 
 def lanzar(*args):
     """Abre un programa aparte (no espera)."""
     try:
-        subprocess.Popen(args, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        recoger(subprocess.Popen(args, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     except OSError:
         pass
 
@@ -75,6 +99,7 @@ def leer_entrada():
     return e
 
 
+@serial
 def guardar_entrada(e):
     os.makedirs(STATE, exist_ok=True)
     with open(ENTRADA + ".tmp", "w") as f:
@@ -117,6 +142,7 @@ def leer_sunset():
     return s
 
 
+@serial
 def guardar_sunset(s):
     """Cambia solo la hora (sin tocar los minutos) y la temperatura; lo demás del archivo se queda."""
     try:
@@ -146,6 +172,7 @@ def guardar_sunset(s):
     reiniciar("hyprsunset")
 
 
+@serial
 def reiniciar(prog):
     """Cierra el programa, espera a que termine y lo vuelve a abrir (solo lee su archivo al arrancar)."""
     import time
@@ -169,6 +196,7 @@ def luz_activa(s=None):
     return (h >= i or h < f) if i > f else (i <= h < f)
 
 
+@serial
 def poner_luz(on, temp):
     import time
     if not cmd("pgrep", "-x", "hyprsunset"):
@@ -227,6 +255,7 @@ def leer_idle():
     return t
 
 
+@serial
 def guardar_idle(t):
     """Cambia solo el timeout de cada bloque. «Nunca» comenta el bloque (#off#) para poder regresarlo
     igual; el resto del archivo (general, otros listeners, comandos propios) no se toca."""
@@ -429,6 +458,27 @@ def main():
             b.add_css_class(c)
         b.connect("clicked", lambda *_: al_clic())
         return b
+
+    COLA = []
+    hay = threading.Condition()
+
+    def obrero():
+        while True:
+            with hay:
+                while not COLA:
+                    hay.wait()
+                fn = COLA.pop(0)
+            try:
+                fn()
+            except Exception as ex:
+                print(f"ajustes: {ex}", file=sys.stderr)
+    threading.Thread(target=obrero, daemon=True).start()
+
+    def trabajo(fn):
+        """Comandos de los controles (volumen, brillo, Wi-Fi…) en un hilo aparte y en orden: la ventana no se traba."""
+        with hay:
+            COLA.append(fn)
+            hay.notify()
 
     def en_hilo(fn, luego):
         """fn() en segundo plano; luego(resultado) en la ventana."""
@@ -668,7 +718,7 @@ def main():
         def __init__(self, *a):
             super().__init__(*a)
             g = self.grupo("Salida (bocinas o audífonos)")
-            self.vol = self.deslizador(0, 100, 1, lambda v: cmd("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v / 100:.2f}"),
+            self.vol = self.deslizador(0, 100, 1, lambda v: trabajo(lambda: cmd("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v / 100:.2f}")),
                                        lambda v: f"{v:.0f} %")
             self.fila(g, "Volumen", "También con las teclas de volumen del teclado.", self.vol)
             self.mute = self.interruptor(lambda on: ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0" if on else "1"))
@@ -677,7 +727,7 @@ def main():
             self.fila(g, "Por dónde sale", "Elige bocinas de la laptop, monitor HDMI, audífonos…", self.salida_box)
 
             g = self.grupo("Entrada (micrófono)")
-            self.mic = self.deslizador(0, 100, 1, lambda v: cmd("wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{v / 100:.2f}"),
+            self.mic = self.deslizador(0, 100, 1, lambda v: trabajo(lambda: cmd("wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{v / 100:.2f}")),
                                        lambda v: f"{v:.0f} %")
             self.fila(g, "Volumen del micrófono", "Qué tan fuerte te escuchan los demás.", self.mic)
             self.mic_on = self.interruptor(lambda on: ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0" if on else "1"))
@@ -725,7 +775,7 @@ def main():
         def __init__(self, *a):
             super().__init__(*a)
             g = self.grupo("Brillo")
-            self.bri = self.deslizador(5, 100, 1, lambda v: cmd("brightnessctl", "-q", "set", f"{v:.0f}%"),
+            self.bri = self.deslizador(5, 100, 1, lambda v: trabajo(lambda: cmd("brightnessctl", "-q", "set", f"{v:.0f}%")),
                                        lambda v: f"{v:.0f} %")
             self.fila(g, "Brillo de la laptop", "Solo la pantalla de la laptop; el monitor se ajusta con sus botones.", self.bri)
 
@@ -796,10 +846,34 @@ def main():
                 for m in mons:
                     nombre = "Pantalla de la laptop" if m["name"].startswith("eDP") else (
                         f"{m.get('make', '')} {m.get('model', '')}".strip() or m["name"])
-                    desc = (f"{m['name']} · {m['width']}×{m['height']} a {m['refreshRate']:.0f} Hz · "
-                            f"escala {m['scale']:g}" + (" · principal" if m.get("focused") else ""))
-                    self.fila(self.mons, nombre, desc)
+                    desc = (f"{m['name']} · {m['width']}×{m['height']} · escala {m['scale']:g}"
+                            + (" · principal" if m.get("focused") else "") + ". Menos Hz = menos calor y batería.")
+                    # frecuencias disponibles en la resolución actual
+                    hzs = sorted({round(float(x.split("@")[1].rstrip("Hz")), 2) for x in m.get("availableModes", [])
+                                  if x.startswith(f"{m['width']}x{m['height']}@")}, reverse=True)
+                    if len(hzs) < 2:
+                        self.fila(self.mons, nombre, desc + f" A {m['refreshRate']:.0f} Hz.")
+                        continue
+                    sel, poner = self.opciones([f"{h:.0f} Hz" for h in hzs],
+                                               lambda i, m=m, hzs=hzs: en_hilo(lambda: cambiar_hz(m, hzs[i]), lambda _: None))
+                    poner(min(range(len(hzs)), key=lambda i: abs(hzs[i] - m["refreshRate"])))
+                    self.fila(self.mons, nombre, desc, sel)
             self.cargar(leer, pintar)
+
+    def cambiar_hz(m, hz):
+        """Aplica los Hz al momento (hyprctl eval) y los guarda para el próximo arranque (lo lee hyprland.lua)."""
+        modo = f"{m['width']}x{m['height']}@{hz:g}"
+        cmd("hyprctl", "eval", f'hl.monitor({{ output = "{m["name"]}", mode = "{modo}", '
+                               f'position = "{m["x"]}x{m["y"]}", scale = {m["scale"]:g} }})')
+        ruta = os.path.join(STATE, "pantallas")
+        try:
+            lineas = [l for l in open(ruta).read().splitlines() if not l.startswith(m["name"] + "=")]
+        except OSError:
+            lineas = []
+        os.makedirs(STATE, exist_ok=True)
+        tmp = f"{ruta}.{os.getpid()}.tmp"
+        open(tmp, "w").write("\n".join(lineas + [f"{m['name']}={modo}"]) + "\n")
+        os.replace(tmp, ruta)
 
     class Apariencia(Pagina):
         def __init__(self, *a):
@@ -895,7 +969,7 @@ def main():
             super().__init__(*a)
             g = self.grupo("Modo")
             self.modo, self.p_modo = self.opciones(["Ahorro", "Equilibrado", "Rendimiento"],
-                                                   lambda i: cmd("powerprofilesctl", "set", self.PERFILES[i]))
+                                                   lambda i: trabajo(lambda: cmd("powerprofilesctl", "set", self.PERFILES[i])))
             self.fila(g, "Modo de energía", "Ahorro = más batería, menos velocidad. Rendimiento = para jugar o "
                       "compilar; gasta más y calienta más.", self.modo)
             g = self.grupo("Batería")
@@ -982,8 +1056,8 @@ def main():
         def __init__(self, *a):
             super().__init__(*a)
             g = self.grupo("Reloj")
-            self.fmt, self.p_fmt = self.opciones(["12 h", "24 h"], lambda i: cmd(
-                os.path.join(CODE4U, "reloj/reloj"), "formato", "12" if i == 0 else "24"))
+            self.fmt, self.p_fmt = self.opciones(["12 h", "24 h"], lambda i: trabajo(lambda: cmd(
+                os.path.join(CODE4U, "reloj/reloj"), "formato", "12" if i == 0 else "24")))
             self.fila(g, "Formato de la hora", "12 h = 3:00 p. m.  ·  24 h = 15:00. En el calendario y las alarmas. También con clic derecho en la hora "
                       "de la barra.", self.fmt)
             g = self.grupo("Zona horaria")

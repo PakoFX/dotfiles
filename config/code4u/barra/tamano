@@ -6,7 +6,7 @@
 #   tamano aplicar    → vuelve a generar la copia escalada y recarga (lo llama wall/theme al cambiar colores)
 # La barra original no se toca: se escala una copia de ~/.config/waybar/{config.jsonc,style.css}
 # en ~/.cache/code4u/barra/ y waybar se arranca con esa copia.
-import os, re, subprocess, sys, time
+import fcntl, os, re, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u", "barra-tamano")
@@ -35,11 +35,19 @@ def generar(pct):
     css = open(os.path.join(SRC, "style.css")).read()
     css = re.sub(rf"\b({PROPS})(\s*:\s*)([^;{{}}]+)",
                  lambda m: m.group(1) + m.group(2) + re.sub(r"(-?\d+(?:\.\d+)?)px", px, m.group(3)), css)
-    open(os.path.join(OUT, "style.css"), "w").write(css)
+    escribir(os.path.join(OUT, "style.css"), css)
 
     cfg = open(os.path.join(SRC, "config.jsonc")).read()
     cfg = re.sub(r'("height"\s*:\s*)(\d+)', lambda m: f"{m.group(1)}{round(int(m.group(2)) * f)}", cfg, count=1)
-    open(os.path.join(OUT, "config.jsonc"), "w").write(cfg)
+    escribir(os.path.join(OUT, "config.jsonc"), cfg)
+
+
+def escribir(ruta, texto):
+    """Completo o nada (temporal + os.replace): waybar nunca lee un archivo a medias."""
+    tmp = f"{ruta}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        f.write(texto)
+    os.replace(tmp, ruta)
 
 
 def arrancar(pct):
@@ -56,6 +64,10 @@ def arrancar(pct):
 
 if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    # uno a la vez: dos cambios seguidos (o el tema y Ajustes al mismo tiempo) ya no abren dos barras
+    os.makedirs(OUT, exist_ok=True)
+    candado = open(os.path.join(OUT, ".candado"), "w")
+    fcntl.flock(candado, fcntl.LOCK_EX)
     if arg == "":
         print(leer())
     elif arg == "arrancar":
@@ -67,7 +79,7 @@ if __name__ == "__main__":
     elif arg.isdigit():
         pct = max(MIN, min(MAX, int(arg)))
         os.makedirs(os.path.dirname(STATE), exist_ok=True)
-        open(STATE, "w").write(f"{pct}\n")
+        escribir(STATE, f"{pct}\n")
         generar(pct)
         arrancar(pct)
     else:

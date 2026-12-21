@@ -55,6 +55,9 @@ link "$DOTS/home/.zshrc" "$HOME/.zshrc"
 for f in "$DOTS"/home/.local/share/applications/*.desktop; do   # lanzadores (Fondos de pantalla)
   link "$f" "$HOME/.local/share/applications/$(basename "$f")"
 done
+for f in "$DOTS"/home/.local/share/dbus-1/services/*.service; do   # avisos: siempre swaync (no mako)
+  link "$f" "$HOME/.local/share/dbus-1/services/$(basename "$f")"
+done
 for f in "$DOTS"/home/.local/share/nemo/actions/*.nemo_action; do   # clic derecho en Nemo: enviar por Bluetooth / al cel
   link "$f" "$HOME/.local/share/nemo/actions/$(basename "$f")"
 done

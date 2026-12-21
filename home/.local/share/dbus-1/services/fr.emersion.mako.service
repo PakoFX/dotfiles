@@ -1,0 +1,6 @@
+# CODE4U: si una app manda un aviso antes de que arranque swaync, D-Bus abría mako
+# (mismo nombre org.freedesktop.Notifications) y swaync ya no podía iniciar.
+# Este archivo tapa el de /usr/share y abre swaync en su lugar.
+[D-BUS Service]
+Name=org.freedesktop.Notifications
+Exec=/usr/bin/swaync

@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+# Pausa o reanuda los fondos animados (mpvpaper, linux-wallpaperengine y los web).
+# En pausa se queda el último cuadro y el fondo no gasta CPU ni gráfica.
+#   pausa          → cambia (pausado ↔ animado) y avisa
+#   pausa aplicar  → vuelve a poner el estado guardado (lo llama wall/start al arrancar)
+import os, subprocess, sys
+
+HOME = os.path.expanduser("~")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u/fondos")
+ARCHIVO = os.path.join(STATE, "pausa")
+PATRONES = [["-x", "mpvpaper"],
+            ["-f", r"^\./linux-wallpaperengine|/opt/linux-wallpaperengine/linux-wallpaperengine"],
+            ["-f", r"code4u/wall/web( |$)"]]
+
+
+def pausado():
+    try:
+        return open(ARCHIVO).read().strip() == "si"
+    except OSError:
+        return False
+
+
+def senal(pausar):
+    for p in PATRONES:
+        subprocess.run(["pkill", "-STOP" if pausar else "-CONT", *p], capture_output=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "aplicar":
+        if pausado():
+            senal(True)
+        sys.exit(0)
+    nuevo = not pausado()
+    os.makedirs(STATE, exist_ok=True)
+    open(ARCHIVO, "w").write("si\n" if nuevo else "no\n")
+    senal(nuevo)
+    subprocess.run(["notify-send", "-a", "CODE4U", "Fondo en pausa" if nuevo else "Fondo animado",
+                    "Se queda la imagen quieta y no gasta CPU ni gráfica (menos calor)." if nuevo
+                    else "El fondo vuelve a moverse."], capture_output=True)

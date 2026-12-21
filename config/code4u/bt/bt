@@ -46,6 +46,16 @@ def nombre_libre(carpeta, nombre):
     return os.path.join(carpeta, cand)
 
 
+def fondo(fn):
+    """Corre fn en otro hilo para no congelar el panel (bluetoothctl y D-Bus pueden tardar)."""
+    def correr():
+        try:
+            fn()
+        except Exception as e:
+            print(f"bt: {e}", file=sys.stderr)
+    threading.Thread(target=correr, daemon=True).start()
+
+
 def notificar(titulo, texto, carpeta=None):
     """Notificación; si trae carpeta, el botón «Abrir carpeta» la abre (en un hilo: notify-send espera)."""
     def hilo():
@@ -731,10 +741,10 @@ def servicio(abrir=False):
             reclamar(bus)
             # no se aceptan emparejamientos que inicie otro aparato (solo afecta a los entrantes;
             # los que inicias desde el panel siguen funcionando)
-            btctl("pairable", "off", timeout=5)
+            fondo(lambda: btctl("pairable", "off", timeout=5))
             # si bluetoothd se reinicia, el agente se pierde: se vuelve a registrar cuando reaparece
             Gio.bus_watch_name_on_connection(bus, "org.bluez", Gio.BusNameWatcherFlags.NONE,
-                                             lambda c, n, o: (reclamar(c), btctl("pairable", "off", timeout=5)),
+                                             lambda c, n, o: (reclamar(c), fondo(lambda: btctl("pairable", "off", timeout=5))),
                                              None)
             return bus
         except GLib.Error as e:
@@ -774,19 +784,39 @@ def servicio(abrir=False):
             inv.return_value(None)
             return
         transfer = params.unpack()[0]
-        t = props(con, transfer, "org.bluez.obex.Transfer1")
-        sesion = props(con, t.get("Session", "/"), "org.bluez.obex.Session1")
-        mac = (sesion.get("Destination") or "").upper()
-        sistema = app.bus_agente
-        dev = info(mac) if re.fullmatch(r"[0-9A-F:]{17}", mac) else None
-        if not (sistema and dev and confiable(sistema, ruta(mac))):
-            inv.return_dbus_error("org.bluez.obex.Error.Rejected", "Aparato no emparejado")
-            return
-        nombre = os.path.basename(t.get("Name") or "archivo") or "archivo"
-        # obexd guarda en su carpeta (~/.cache/obexd); al terminar se mueve a Descargas/Bluetooth
-        tmp = f"code4u-{int(time.time() * 1000)}-{nombre}"
-        recibiendo[transfer] = {"tmp": tmp, "nombre": nombre, "de": dev["nombre"]}
-        inv.return_value(GLib.Variant("(s)", (tmp,)))
+
+        def revisar():   # en otro hilo: bluetoothctl y D-Bus pueden tardar y no deben congelar el panel
+            try:
+                t = props(con, transfer, "org.bluez.obex.Transfer1")
+                sesion = props(con, t.get("Session", "/"), "org.bluez.obex.Session1")
+                mac = (sesion.get("Destination") or "").upper()
+                sistema = app.bus_agente
+                dev = info(mac) if re.fullmatch(r"[0-9A-F:]{17}", mac) else None
+                ok = bool(sistema and dev and confiable(sistema, ruta(mac)))
+            except Exception:
+                ok, t, dev = False, {}, None
+
+            def responder():
+                if not ok:
+                    inv.return_dbus_error("org.bluez.obex.Error.Rejected", "Aparato no emparejado")
+                    return False
+                nombre = os.path.basename(t.get("Name") or "archivo") or "archivo"
+                # obexd guarda en su carpeta (~/.cache/obexd); al terminar se mueve a Descargas/Bluetooth
+                tmp = f"code4u-{int(time.time() * 1000)}-{nombre}"
+                recibiendo[transfer] = {"tmp": tmp, "nombre": nombre, "de": dev["nombre"]}
+                inv.return_value(GLib.Variant("(s)", (tmp,)))
+                return False
+            GLib.idle_add(responder)
+        fondo(revisar)
+
+    def mover_recibido(origen, r):
+        carpeta = carpeta_recibidos()
+        try:
+            destino = nombre_libre(carpeta, r["nombre"])
+            shutil.move(origen, destino)
+            notificar("Archivo recibido", f"«{os.path.basename(destino)}» de {r['de']}", carpeta)
+        except OSError as e:
+            notificar("No se pudo guardar el archivo", f"{r['nombre']}: {e.strerror}")
 
     def transfer_cambio(con, remitente, ruta_obj, interfaz, senal, params):
         r = recibiendo.get(ruta_obj)
@@ -798,13 +828,7 @@ def servicio(abrir=False):
             recibiendo.pop(ruta_obj, None)
             cache = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "obexd")
             origen = os.path.join(cache, r["tmp"])
-            carpeta = carpeta_recibidos()
-            try:
-                destino = nombre_libre(carpeta, r["nombre"])
-                shutil.move(origen, destino)
-                notificar("Archivo recibido", f"«{os.path.basename(destino)}» de {r['de']}", carpeta)
-            except OSError as e:
-                notificar("No se pudo guardar el archivo", f"{r['nombre']}: {e.strerror}")
+            fondo(lambda: mover_recibido(origen, r))   # mover puede copiar todo el archivo: fuera del hilo de GTK
         elif estado == "error":
             recibiendo.pop(ruta_obj, None)
             notificar("No se recibió el archivo", f"«{r['nombre']}» de {r['de']}: se cortó la transferencia.")

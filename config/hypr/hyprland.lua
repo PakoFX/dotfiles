@@ -44,13 +44,31 @@ hl.monitor({
     scale    = 1,      -- nativo (1.5 y 1.25 se veían gigantes)
 })
 
+-- Hz de cada pantalla: se eligen en Ajustes → Pantalla y se guardan en ~/.local/state/code4u/pantallas
+-- (líneas NOMBRE=1920x1080@60). Sin nada guardado, cada pantalla usa su modo preferido.
+do
+    local dir = os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")
+    local f = io.open(dir .. "/code4u/pantallas", "r")
+    if f then
+        for line in f:lines() do
+            local k, v = line:match("^([%w%-]+)=(%d+x%d+@[%d%.]+)$")
+            if k then hl.monitor({ output = k, mode = v, position = "auto", scale = 1 }) end
+        end
+        f:close()
+    end
+end
+
 -- Al conectar/desconectar un monitor, volver a poner el fondo para que cubra
 -- las pantallas que haya (linux-wallpaperengine no lo hace solo).
 -- Se ignoran los primeros segundos: al arrancar, el fondo lo pone AUTOSTART.
 local fondo_listo, fondo_pendiente = false, 0
-hl.on("hyprland.start", function()
+local function fondo_listo_pronto()
     hl.timer(function() fondo_listo = true end, { timeout = 8000, type = "oneshot" })
-end)
+end
+hl.on("hyprland.start", fondo_listo_pronto)
+-- al recargar la config este archivo se vuelve a leer (fondo_listo regresa a false) y
+-- hyprland.start ya no ocurre: sin esto el fondo dejaba de seguir a los monitores
+hl.on("config.reloaded", fondo_listo_pronto)
 local function refrescar_fondo()
     if not fondo_listo then return end
     fondo_pendiente = fondo_pendiente + 1

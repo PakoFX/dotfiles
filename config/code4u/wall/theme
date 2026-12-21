@@ -10,7 +10,7 @@
 # cambios propios sin commit no se tocan. Con los colores activados, `git status` muestra
 # esos archivos como modificados: `theme code4u` (o `theme off`) los deja como en git.
 # El rojo/amarillo/verde/cian de avisos no cambian: tienen significado.
-import hashlib, json, os, re, subprocess, sys
+import fcntl, hashlib, json, os, re, subprocess, sys
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -152,7 +152,32 @@ def reload_apps():
     # nvim, btop, GTK y Qt toman los colores la próxima vez que se abran.
 
 
+def escribir(dest, data, mode=None):
+    """Escribe completo o nada: a un temporal junto al destino y luego os.replace (si se corta la
+    luz o se llena el disco, el archivo anterior queda intacto)."""
+    tmp = f"{dest}.code4u-{os.getpid()}.tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def main():
+    # una sola aplicación del tema a la vez (el selector de fondos y el arranque pueden coincidir)
+    os.makedirs(CACHE, exist_ok=True)
+    with open(os.path.join(CACHE, ".candado"), "w") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        aplicar()
+
+
+def aplicar():
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg in ("on", "off"):
         os.makedirs(os.path.dirname(ENABLED), exist_ok=True)
@@ -184,20 +209,15 @@ def main():
         data = recolor(template.decode("utf-8", "surrogateescape"), pal).encode("utf-8", "surrogateescape") \
             if pal else template
         if now != data:
-            mode = os.stat(dest).st_mode
-            with open(dest, "wb") as f:
-                f.write(data)
-            os.chmod(dest, mode)
+            escribir(dest, data, os.stat(dest).st_mode & 0o7777)
         if pal:
             written[rel] = sha(data)
         else:
             written.pop(rel, None)
 
     os.makedirs(CACHE, exist_ok=True)
-    with open(WRITTEN, "w") as f:
-        json.dump(written, f)
-    with open(marker, "w") as f:
-        f.write(applied + "\n")
+    escribir(WRITTEN, json.dumps(written).encode())
+    escribir(marker, (applied + "\n").encode())
     reload_apps()
 
 

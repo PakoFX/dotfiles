@@ -180,3 +180,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+    # si el fondo quedó en pausa (menú de fondos → ANIMACIÓN), se pausa otra vez tras dibujar el primer cuadro
+    if read("pausa", "no") == "si":
+        subprocess.Popen(["sh", "-c", 'sleep 4; exec "$0" aplicar', os.path.join(os.path.dirname(os.path.realpath(__file__)), "pausa")],
+                         start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

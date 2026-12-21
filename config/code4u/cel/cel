@@ -91,8 +91,8 @@ def principal():
 def estado():
     if not kdc_vivo():
         try:
-            subprocess.Popen(["kdeconnectd"], start_new_session=True, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            recoger(subprocess.Popen(["kdeconnectd"], start_new_session=True, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         except OSError:
             return {"vivo": False, "devs": [], "musica": None}
         for _ in range(30):
@@ -144,6 +144,18 @@ def adb_aparatos():
 
 def notificar(titulo, texto):
     subprocess.run(["notify-send", "-a", "Teléfono", "-i", "phone", titulo, texto], capture_output=True)
+
+def recoger(p, limite=None):
+    """Espera al hijo en otro hilo para que no quede zombi; con límite, lo cierra si se cuelga."""
+    def esperar():
+        try:
+            p.wait(timeout=limite)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    threading.Thread(target=esperar, daemon=True).start()
+    return p
+
 
 
 def pantalla():
@@ -586,8 +598,9 @@ def servicio(abrir=False):
             def otra_vez():
                 panel["reloj"] = 0
                 if panel["win"] is win and not any(d["vinculado"] for d in (ultimo["e"] or {}).get("devs", [])):
-                    subprocess.Popen(["kdeconnect-cli", "--refresh"], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL)
+                    if not (panel.get("buscando") and panel["buscando"].poll() is None):   # uno a la vez
+                        panel["buscando"] = recoger(subprocess.Popen(["kdeconnect-cli", "--refresh"],
+                                                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), 20)
                     refrescar()
                 return False
             if not panel["reloj"]:

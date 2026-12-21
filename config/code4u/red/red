@@ -20,6 +20,18 @@ def nm(*args, timeout=30):
                        env={**os.environ, "LC_ALL": "C"})
     return r.returncode, r.stdout, (r.stderr or r.stdout).strip()
 
+def recoger(p, limite=None):
+    """Espera al hijo en otro hilo para que no quede zombi; con límite, lo cierra si se cuelga."""
+    def esperar():
+        try:
+            p.wait(timeout=limite)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    threading.Thread(target=esperar, daemon=True).start()
+    return p
+
+
 
 def campos(linea):
     """Separa una línea de `nmcli -t` respetando los '\\:' escapados."""
@@ -424,7 +436,8 @@ def servicio(abrir=False):
 
             def hecho(res):
                 if isinstance(res, Exception):
-                    avisar("No se pudo: " + str(res))
+                    # mensaje fijo: el texto de la excepción trae el comando completo (con la contraseña)
+                    avisar("No se pudo: tardó demasiado." if isinstance(res, subprocess.TimeoutExpired) else "No se pudo.")
                 else:
                     code, _, err = res
                     if code == 0:
@@ -432,9 +445,19 @@ def servicio(abrir=False):
                     elif conectando:
                         avisar(mensaje_error(err))
                         # una conexión nueva que falló deja un perfil a medias: se borra
-                        if conectando not in (st["e"] or {}).get("guardadas", {}):
-                            subprocess.Popen(["nmcli", "connection", "delete", "id", conectando],
-                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        # (solo el perfil que se acaba de crear, por su UUID: nunca uno que ya existía)
+                        antes = set((st["e"] or {}).get("guardadas", {}).values())
+
+                        def limpiar(nombre=conectando):   # fuera del hilo de GTK
+                            try:
+                                _, out, _ = nm("-t", "-f", "NAME,UUID,TYPE", "connection", "show", timeout=10)
+                                for l in out.splitlines():
+                                    n, u, t = (campos(l) + ["", "", ""])[:3]
+                                    if n == nombre and t == "802-11-wireless" and u and u not in antes:
+                                        nm("connection", "delete", "uuid", u, timeout=10)
+                            except (OSError, subprocess.SubprocessError):
+                                pass
+                        threading.Thread(target=limpiar, daemon=True).start()
                     else:
                         avisar(err.splitlines()[-1] if err else "No se pudo.")
                 refrescar()
@@ -449,7 +472,7 @@ def servicio(abrir=False):
         recargar.connect("clicked", lambda *_: refrescar(rescan=True))
 
         def abrir_avanzado(*_):
-            subprocess.Popen(["kitty", "--class", "code4u-nmtui", "-e", "nmtui"], start_new_session=True)
+            recoger(subprocess.Popen(["kitty", "--class", "code4u-nmtui", "-e", "nmtui"], start_new_session=True))
             cerrar()
         avanzado.connect("clicked", abrir_avanzado)
 
