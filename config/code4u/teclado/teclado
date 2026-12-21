@@ -7,18 +7,17 @@ import json, subprocess, sys
 NOMBRES = {"Spanish": ("ESP", "Español (Latinoamérica), con ñ"), "English": ("ENG", "Inglés (EE. UU.)")}
 
 
-def actual():
+def principal():
     try:
         devs = json.loads(subprocess.run(["hyprctl", "devices", "-j"], capture_output=True, text=True).stdout)
     except ValueError:
-        return ""
+        return {}
     teclados = devs.get("keyboards", [])
-    principal = next((k for k in teclados if k.get("main")), teclados[0] if teclados else {})
-    return principal.get("active_keymap", "")
+    return next((k for k in teclados if k.get("main")), teclados[0] if teclados else {})
 
 
 def barra():
-    mapa = actual()
+    mapa = principal().get("active_keymap", "")
     corto, largo = next((v for k, v in NOMBRES.items() if mapa.startswith(k)), (mapa[:3].upper() or "?", mapa))
     print(json.dumps({"text": corto, "tooltip": f"{largo}\nSUPER + Espacio o clic: cambiar", "class": corto.lower()},
                      ensure_ascii=False), flush=True)
@@ -26,7 +25,10 @@ def barra():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "cambiar":
-        subprocess.run(["hyprctl", "switchxkblayout", "all", "next"], capture_output=True)
+        # el mismo idioma en todos: con «next» cada teclado avanzaría desde el suyo y podrían quedar al revés
+        t = principal()
+        sigue = (t.get("active_layout_index", 0) + 1) % max(1, len(t.get("layout", "").split(",")))
+        subprocess.run(["hyprctl", "switchxkblayout", "all", str(sigue)], capture_output=True)
         subprocess.run(["pkill", "-RTMIN+11", "-x", "waybar"], capture_output=True)
     else:
         barra()

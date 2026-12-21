@@ -276,6 +276,17 @@ def enviar(archivos):
         return ses.call_sync("org.bluez.obex", ruta_obj, interfaz, metodo, args, GLib.VariantType(tipo),
                              Gio.DBusCallFlags.NONE, espera, None).unpack()
 
+    # obexd avisa cómo terminó cada envío justo antes de borrar su objeto
+    avisos = {}
+    ses.signal_subscribe("org.bluez.obex", "org.freedesktop.DBus.Properties", "PropertiesChanged", None,
+                         "org.bluez.obex.Transfer1", Gio.DBusSignalFlags.NONE,
+                         lambda _b, _s, ruta, _i, _n, p: avisos.update(
+                             {ruta: p.unpack()[1]["Status"]} if "Status" in p.unpack()[1] else {}))
+
+    def atender():
+        while GLib.MainContext.default().iteration(False):
+            pass
+
     sesion = None
     enviados, fallo = 0, ""
     try:
@@ -288,16 +299,22 @@ def enviar(archivos):
             limite = time.time() + 600   # hasta 10 min: archivos grandes o el teléfono esperando a que aceptes
             while estado in ("queued", "active", "suspended") and time.time() < limite:
                 time.sleep(0.5)
+                atender()
+                if avisos.get(transfer) in ("complete", "error"):
+                    estado = avisos[transfer]
+                    break
                 try:
                     estado = llamar(transfer, "org.freedesktop.DBus.Properties", "Get",
                                     GLib.Variant("(ss)", ("org.bluez.obex.Transfer1", "Status")), "(v)", 5000)[0]
                 except GLib.Error:
-                    # el objeto desaparece al terminar: si fue rechazado, CreateSession/SendFile ya lo habría dicho
-                    estado = "complete"
+                    # ya no existe: vale lo último que avisó; sin aviso (obexd se cerró) no se da por enviado
+                    atender()
+                    estado = "complete" if avisos.get(transfer) == "complete" else "perdido"
             if estado == "complete":
                 enviados += 1
             else:
-                fallo = f"«{os.path.basename(a)}» no se envió (¿lo rechazaste en el teléfono?)."
+                fallo = (f"Se cortó la conexión con «{os.path.basename(a)}»; revisa si llegó." if estado == "perdido"
+                         else f"«{os.path.basename(a)}» no se envió (¿lo rechazaste en el teléfono?).")
                 break
     except GLib.Error as e:
         m = e.message

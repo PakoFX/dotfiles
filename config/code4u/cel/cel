@@ -229,6 +229,18 @@ def pantalla():
 
 
 # ---------------------------------------------------------------- enviar
+def elegir_cel():
+    """El cel al que se manda. Si hay varios vinculados y conectados, se pregunta con rofi (None = canceló)."""
+    cerca = [d for d in dispositivos() if d["vinculado"] and d["alcance"]]
+    if len(cerca) <= 1:
+        return cerca[0] if cerca else principal()
+    r = subprocess.run(["rofi", "-dmenu", "-i", "-no-custom", "-p", "ENVIAR A", "-format", "i", "-theme",
+                        os.path.expanduser("~/.config/code4u/power.rasi"),
+                        "-me-select-entry", "", "-me-accept-entry", "MousePrimary"],
+                       input="\n".join(" ".join(d["nombre"].split()) for d in cerca), capture_output=True, text=True)
+    return cerca[int(r.stdout)] if r.stdout.strip().isdigit() else None
+
+
 def enviar(archivos, id_cel=None):
     archivos = [os.path.abspath(a) for a in archivos if os.path.isfile(a)]
     if not archivos:
@@ -236,7 +248,12 @@ def enviar(archivos, id_cel=None):
         return
     d = None
     if kdc_vivo():
-        d = next((x for x in dispositivos() if x["id"] == id_cel and x["vinculado"]), None) if id_cel else principal()
+        if id_cel:
+            d = next((x for x in dispositivos() if x["id"] == id_cel and x["vinculado"]), None)
+        else:
+            d = elegir_cel()
+            if not d and principal():
+                return   # canceló
     if not d:
         notificar("No hay cel vinculado", "Vincula tu cel desde el panel CEL de la barra.")
         return

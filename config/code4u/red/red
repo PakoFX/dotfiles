@@ -67,7 +67,7 @@ def estado(rescan=False):
     for l in out.splitlines():
         n, u, t = (campos(l) + ["", "", ""])[:3]
         if t == "802-11-wireless":
-            e["guardadas"][n] = u
+            e["guardadas"].setdefault(n, u)   # si hay dos con el mismo nombre, el que nmcli pone primero
     if e["wifi_on"] and e["disp"]:
         _, out, _ = nm("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
                        "--rescan", "yes" if rescan else "auto", timeout=40)
@@ -87,6 +87,90 @@ def estado(rescan=False):
             _, out, _ = nm("-g", "IP4.ADDRESS", "device", "show", e["disp"])
             e["ip"] = out.strip().split("|")[0].split("/")[0]
     return e
+
+
+def conectar_nueva(disp, ssid, clave=None, espera=60):
+    """Crea la conexión y entra, hablando con NetworkManager por D-Bus: así la contraseña no aparece en los
+    argumentos de ningún proceso. Si falla, borra solo el perfil que se acaba de crear."""
+    from gi.repository import Gio, GLib
+    NM = "org.freedesktop.NetworkManager"
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+    def llamar(ruta, interfaz, metodo, args=None, tipo=None):
+        return bus.call_sync(NM, ruta, interfaz, metodo, args, GLib.VariantType(tipo) if tipo else None,
+                             Gio.DBusCallFlags.NONE, 25000, None).unpack()
+
+    def prop(ruta, interfaz, nombre):
+        return llamar(ruta, "org.freedesktop.DBus.Properties", "Get",
+                      GLib.Variant("(ss)", (interfaz, nombre)), "(v)")[0]
+
+    raiz = "/org/freedesktop/NetworkManager"
+    perfil = activa = None
+    estados = {}   # conexión activa → (estado, motivo)
+    ctx = GLib.MainContext.new()
+    ctx.push_thread_default()   # los avisos de NetworkManager llegan a este hilo, no al de la ventana
+    sub = bus.signal_subscribe(NM, NM + ".Connection.Active", "StateChanged", None, None, Gio.DBusSignalFlags.NONE,
+                               lambda _b, _s, ruta, _i, _n, p: estados.__setitem__(ruta, p.unpack()))
+    listo = False
+    try:
+        dev = next((d for d in llamar(raiz, NM, "GetDevices", None, "(ao)")[0]
+                    if prop(d, NM + ".Device", "Interface") == disp), None)
+        aps = []
+        for ap in llamar(dev, NM + ".Device.Wireless", "GetAllAccessPoints", None, "(ao)")[0] if dev else []:
+            try:
+                if bytes(prop(ap, NM + ".AccessPoint", "Ssid")) == ssid.encode():
+                    aps.append((prop(ap, NM + ".AccessPoint", "Strength"), ap))
+            except GLib.Error:   # ese punto de acceso acaba de desaparecer
+                pass
+        if not aps:
+            return 1, "", "no network with ssid"
+        ap = max(aps)[1]
+        ajustes = {}
+        if clave is not None:
+            wpa, rsn = (prop(ap, NM + ".AccessPoint", x) for x in ("WpaFlags", "RsnFlags"))
+            if not wpa and not rsn:
+                seg = {"wep-key0": GLib.Variant("s", clave), "wep-key-type": GLib.Variant("u", 1)}
+            elif (wpa | rsn) & 0x100 or rsn & 0x400:   # contraseña normal: WPA/WPA2 (PSK) o WPA3 (SAE)
+                seg = {"psk": GLib.Variant("s", clave)}
+            else:
+                return 1, "", "Esa red pide usuario y contraseña. Agrégala desde Opciones avanzadas."
+            ajustes["802-11-wireless-security"] = seg
+        perfil, activa = llamar(raiz, NM, "AddAndActivateConnection",
+                                GLib.Variant("(a{sa{sv}}oo)", (ajustes, dev, ap)), "(oo)")
+        limite = time.monotonic() + espera
+        while time.monotonic() < limite:
+            while ctx.iteration(False):
+                pass
+            estado, motivo = estados.get(activa, (0, 0))
+            if not estado:
+                try:
+                    estado = prop(activa, NM + ".Connection.Active", "State")
+                except GLib.Error:   # ya no existe: falló (el motivo puede venir en camino)
+                    while ctx.iteration(False):
+                        pass
+                    estado, motivo = 4, estados.get(activa, (4, 0))[1]
+            if estado == 2:
+                listo = True
+                return 0, "", ""
+            if estado >= 3:
+                return 1, "", {9: "secrets were required", 10: "secrets were required", 6: "timeout"}.get(
+                    motivo, "La red rechazó la conexión.")
+            time.sleep(0.1)
+        return 1, "", "timeout"
+    except GLib.Error as ex:
+        # solo el tipo de error: el texto podría repetir lo que se mandó
+        nombre = Gio.DBusError.get_remote_error(ex) or ""
+        if nombre.endswith((".PermissionDenied", ".NotAuthorized")):
+            return 1, "", "No tienes permiso para agregar redes."
+        return 1, "", "secrets were required" if nombre.endswith(".InvalidProperty") else "NetworkManager no respondió bien."
+    finally:
+        if perfil and not listo:
+            try:
+                llamar(perfil, NM + ".Settings.Connection", "Delete")
+            except GLib.Error:
+                pass
+        bus.signal_unsubscribe(sub)
+        ctx.pop_thread_default()
 
 
 def mensaje_error(err):
@@ -395,7 +479,7 @@ def servicio(abrir=False):
                 if len(pw) < 8:
                     return
                 st["abierta"] = None
-                accion(lambda: nm("device", "wifi", "connect", r["ssid"], "password", pw, timeout=60),
+                accion(lambda: conectar_nueva(e["disp"], r["ssid"], pw),
                        f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
             conectar.connect("clicked", enviar)
             clave.connect("activate", enviar)
@@ -412,7 +496,7 @@ def servicio(abrir=False):
                     accion(lambda: nm("connection", "up", "uuid", e["guardadas"][r["ssid"]], timeout=60),
                            f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
                 elif not r["segura"]:
-                    accion(lambda: nm("device", "wifi", "connect", r["ssid"], timeout=60),
+                    accion(lambda: conectar_nueva(e["disp"], r["ssid"]),
                            f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
                 else:
                     st["abierta"] = None if form.get_visible() else r["ssid"]
@@ -436,7 +520,7 @@ def servicio(abrir=False):
 
             def hecho(res):
                 if isinstance(res, Exception):
-                    # mensaje fijo: el texto de la excepción trae el comando completo (con la contraseña)
+                    # mensaje fijo: el texto de la excepción puede traer el comando completo
                     avisar("No se pudo: tardó demasiado." if isinstance(res, subprocess.TimeoutExpired) else "No se pudo.")
                 else:
                     code, _, err = res
@@ -444,20 +528,6 @@ def servicio(abrir=False):
                         avisar(ok, error=False)
                     elif conectando:
                         avisar(mensaje_error(err))
-                        # una conexión nueva que falló deja un perfil a medias: se borra
-                        # (solo el perfil que se acaba de crear, por su UUID: nunca uno que ya existía)
-                        antes = set((st["e"] or {}).get("guardadas", {}).values())
-
-                        def limpiar(nombre=conectando):   # fuera del hilo de GTK
-                            try:
-                                _, out, _ = nm("-t", "-f", "NAME,UUID,TYPE", "connection", "show", timeout=10)
-                                for l in out.splitlines():
-                                    n, u, t = (campos(l) + ["", "", ""])[:3]
-                                    if n == nombre and t == "802-11-wireless" and u and u not in antes:
-                                        nm("connection", "delete", "uuid", u, timeout=10)
-                            except (OSError, subprocess.SubprocessError):
-                                pass
-                        threading.Thread(target=limpiar, daemon=True).start()
                     else:
                         avisar(err.splitlines()[-1] if err else "No se pudo.")
                 refrescar()

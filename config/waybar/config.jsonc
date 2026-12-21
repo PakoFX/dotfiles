@@ -57,6 +57,7 @@
     "exec": "~/.config/waybar/scripts/dep.sh",
     "return-type": "json",
     "interval": 10,
+    "signal": 9,   // cambia al instante al elegir 12 o 24 h
     "on-click": "~/.config/code4u/reloj/reloj calendario",
     "on-click-right": "~/.config/code4u/reloj/reloj alarmas"
   },

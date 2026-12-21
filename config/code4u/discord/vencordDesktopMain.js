@@ -33,4 +33,18 @@ try {
         wc.on("destroyed", () => clearInterval(reloj));
     });
 } catch (e) { console.error("code4u discord:", e); }
-module.exports = require(real);
+try {
+    module.exports = require(real);
+} catch (e) {
+    if (fs.existsSync(real)) throw e;   // un error del propio Vencord: que lo maneje Vesktop
+    // Falta el Vencord normal. Con vencordDir puesto Vesktop no lo repone: se quita y se reinicia,
+    // y él lo descarga otra vez. (Para volver a tener esto: ./instalar)
+    const estado = path.join(__dirname, "../state.json");
+    const s = JSON.parse(fs.readFileSync(estado, "utf8"));
+    delete s.vencordDir;
+    fs.writeFileSync(estado + ".tmp", JSON.stringify(s, null, 4));
+    fs.renameSync(estado + ".tmp", estado);
+    const { app } = require("electron");
+    app.relaunch();
+    app.exit(0);
+}

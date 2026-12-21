@@ -67,6 +67,7 @@ done
 for f in "$DOTS"/home/.local/share/nemo/actions/*.nemo_action; do   # clic derecho en Nemo: enviar por Bluetooth / al cel
   link "$f" "$HOME/.local/share/nemo/actions/$(basename "$f")"
 done
+"$DOTS/config/code4u/thunar-acciones" || true   # lo mismo en Thunar
 
 say "Alarmas y aviso de batería (timers de systemd del usuario)"
 for u in "$DOTS"/config/code4u/systemd/*; do

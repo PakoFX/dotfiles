@@ -70,6 +70,15 @@ def recoger(p, limite=None):
 
 
 
+def escribir(ruta, txt):
+    """Escribe el archivo completo o no lo toca (sigue los enlaces de ~/.config a los dotfiles)."""
+    ruta = os.path.realpath(ruta)
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta + ".tmp", "w") as f:
+        f.write(txt)
+    os.replace(ruta + ".tmp", ruta)
+
+
 def lanzar(*args):
     """Abre un programa aparte (no espera)."""
     try:
@@ -180,21 +189,22 @@ def guardar_sunset(s):
         txt += f"\nprofile {{\n    time = {s['fin']}:00\n    identity = true\n}}\n"
     if not vistos["noche"]:
         txt += f"\nprofile {{\n    time = {s['inicio']}:00\n    temperature = {s['temp']}\n}}\n"
-    with open(SUNSET, "w") as f:
-        f.write(txt)
+    escribir(SUNSET, txt)
     reiniciar("hyprsunset")
 
 
 @serial
 def reiniciar(prog):
-    """Cierra el programa, espera a que termine y lo vuelve a abrir (solo lee su archivo al arrancar)."""
-    import time
-    cmd("pkill", "-x", prog)
-    for _ in range(30):
-        if not cmd("pgrep", "-x", prog):
-            break
-        time.sleep(0.1)
-    lanzar(prog)
+    """Cierra el programa, espera a que termine y lo vuelve a abrir (solo lee su archivo al arrancar).
+    Va en un proceso aparte: si se cierra Ajustes a la mitad, el programa vuelve a abrir igual."""
+    try:
+        subprocess.run(["flock", "-o", os.path.join(RUN, f"code4u-reiniciar-{prog}.lock"), "bash", "-c",
+                        'pkill -u "$UID" -x "$0"; for _ in {1..30}; do pgrep -u "$UID" -x "$0" >/dev/null || break; '
+                        'sleep 0.1; done; setsid "$0" >/dev/null 2>&1 &', prog],
+                       start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
 
 
 def luz_activa(s=None):
@@ -303,8 +313,7 @@ def guardar_idle(t):
     for k, v in t.items():
         if v and k not in hechos:
             txt = txt.rstrip("\n") + "\n\n" + IDLE_NUEVO[k].format(v)
-    with open(IDLE, "w") as f:
-        f.write(txt)
+    escribir(IDLE, txt)
     reiniciar("hypridle")
 
 

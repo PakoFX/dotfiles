@@ -5,24 +5,44 @@ set -euo pipefail
 V="${XDG_CONFIG_HOME:-$HOME/.config}/vesktop"; D="$V/code4u-vencord"; AQUI="$(dirname "$(realpath "$0")")"
 if [ -z "${CODE4U_PRUEBA:-}" ] && pgrep -f '^/opt/vesktop/vesktop' >/dev/null; then echo "Cierra Discord primero (bandeja → Quit)."; exit 1; fi
 if [ "${1:-}" != quitar ]; then
-  [ -f "$V/sessionData/vencordFiles/vencordDesktopMain.js" ] || { echo "Abre Vesktop una vez antes."; exit 1; }
+  for f in vencordDesktop{Main.js,Preload.js,Renderer.js,Renderer.css}; do
+    [ -s "$V/sessionData/vencordFiles/$f" ] || { echo "Abre Vesktop una vez antes."; exit 1; }
+  done
+  # si ya usas tu propio Vencord, no se toca
+  python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("vencordDir") not in (None, "", sys.argv[2]))' \
+    "$V/state.json" "$D" || { echo "Vesktop ya usa otra carpeta de Vencord (vencordDir); no se cambió nada."; exit 1; }
   mkdir -p "$D"; cp "$AQUI/vencordDesktopMain.js" "$D/"
   for f in vencordDesktopPreload.js vencordDesktopRenderer.js vencordDesktopRenderer.css; do ln -sfn "../sessionData/vencordFiles/$f" "$D/$f"; done
 fi
 [ -f "$V/state.json.antes-inactivo" ] || cp -p "$V/state.json" "$V/state.json.antes-inactivo"
-python3 - "$V/state.json" "$D" "${1:-}" <<'P'
+python3 - "$V" "$D" "${1:-}" <<'P'
 import json, os, sys
-f, d, que = sys.argv[1:]
-s = json.load(open(f))
-if que == "quitar": s.pop("vencordDir", None)
-else: s["vencordDir"] = d
-json.dump(s, open(f + ".tmp", "w"), indent=4); os.replace(f + ".tmp", f)
-# el plugin que deja cambiar el tiempo de inactivo
-f = os.path.realpath(os.path.join(os.path.dirname(f), "settings/settings.json"))
-s = json.load(open(f)) if os.path.exists(f) else {}
-s.setdefault("plugins", {})["CustomIdle"] = {"enabled": que != "quitar", "idleTimeout": 0, "remainInIdle": False}
-os.makedirs(os.path.dirname(f), exist_ok=True)
-json.dump(s, open(f + ".tmp", "w"), indent=4, ensure_ascii=False); os.replace(f + ".tmp", f)
+v, d, que = sys.argv[1:]
+def leer(f):
+    return json.load(open(f)) if os.path.exists(f) else {}
+def guardar(f, s):
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    with open(f + ".tmp", "w") as h: json.dump(s, h, indent=4, ensure_ascii=False)
+    os.replace(f + ".tmp", f)
+estado = os.path.join(v, "state.json")
+ajustes = os.path.realpath(os.path.join(v, "settings/settings.json"))
+antes = os.path.join(v, "code4u-antes.json")   # cómo estaba CustomIdle (null = no estaba)
+e, a = leer(estado), leer(ajustes)
+plugins = a.setdefault("plugins", {})
+if que == "quitar":
+    if e.get("vencordDir") != d and not os.path.exists(antes): sys.exit("No estaba instalado.")
+    if e.get("vencordDir") == d: del e["vencordDir"]
+    previo = leer(antes).get("CustomIdle") if os.path.exists(antes) else {**plugins.get("CustomIdle", {}), "enabled": False}
+    if previo is None: plugins.pop("CustomIdle", None)
+    else: plugins["CustomIdle"] = previo
+else:
+    if not os.path.exists(antes) and e.get("vencordDir") != d: guardar(antes, {"CustomIdle": plugins.get("CustomIdle")})
+    e["vencordDir"] = d
+    # el plugin que deja cambiar el tiempo de inactivo
+    plugins["CustomIdle"] = {"enabled": True, "idleTimeout": 0, "remainInIdle": False}
+guardar(ajustes, a)
+guardar(estado, e)
+if que == "quitar" and os.path.exists(antes): os.remove(antes)
 P
-[ "${1:-}" = quitar ] && rm -rf "$D"
+if [ "${1:-}" = quitar ]; then rm -rf "$D"; fi
 echo listo

@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# Agrega a Thunar (clic derecho) «Enviar por Bluetooth» y «Enviar al cel». Lo llama install.sh.
+# Conserva las acciones que ya tengas; si las nuestras ya están, no hace nada.
+import os, sys
+import xml.etree.ElementTree as ET
+
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "Thunar/uca.xml")
+ACCIONES = [
+    ("code4u-bluetooth", "bluetooth", "Enviar por Bluetooth", "bt/bt", "A tu teléfono u otro aparato emparejado"),
+    ("code4u-cel", "phone", "Enviar al cel (Wi-Fi)", "cel/cel", "Con KDE Connect; más rápido que Bluetooth"),
+]
+TIPOS = ("audio-files", "image-files", "other-files", "text-files", "video-files")   # carpetas no
+
+base = next((f for f in (CONF, "/etc/xdg/Thunar/uca.xml") if os.path.exists(f)), None)
+try:
+    raiz = ET.parse(base).getroot() if base else ET.Element("actions")
+except ET.ParseError:
+    sys.exit(f"{base} no se puede leer; no se agregaron las acciones de Thunar.")
+puestas = {a.findtext("unique-id") for a in raiz.iter("action")}
+nuevas = [a for a in ACCIONES if a[0] not in puestas]
+for ident, icono, nombre, programa, desc in nuevas:
+    a = ET.SubElement(raiz, "action")
+    for k, v in (("icon", icono), ("name", nombre), ("unique-id", ident),
+                 ("command", f"sh -c '\"$HOME/.config/code4u/{programa}\" enviar \"$@\"' sh %F"),
+                 ("description", desc), ("patterns", "*")):
+        ET.SubElement(a, k).text = v
+    for t in TIPOS:
+        ET.SubElement(a, t)
+if nuevas:
+    ET.indent(raiz)
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    real = os.path.realpath(CONF)
+    ET.ElementTree(raiz).write(real + ".tmp", encoding="UTF-8", xml_declaration=True)
+    os.replace(real + ".tmp", real)

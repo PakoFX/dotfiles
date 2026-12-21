@@ -39,7 +39,9 @@ def fondos():
         except OSError:
             continue
         nombre = os.path.basename(args[0])
-        if nombre in ("mpvpaper", "linux-wallpaperengine") or any(a.endswith("code4u/wall/web") for a in args[:2]):
+        # el web es «python …/wall/web …»; un editor con ese archivo abierto no cuenta
+        web = nombre.startswith("python") and args[1:2] and args[1].endswith("code4u/wall/web")
+        if nombre in ("mpvpaper", "linux-wallpaperengine") or web:
             out.append((int(pid), args))
     return out
 
