@@ -380,6 +380,7 @@ ATAJOS = [
         ("SUPER + Q", "Cerrar la ventana"),
         ("SUPER + F", "Pantalla completa"),
         ("SUPER + SHIFT + V", "Hacer flotante / regresar"),
+        ("SUPER + Tab", "Pasar a la siguiente ventana del escritorio"),
         ("SUPER + flechas", "Cambiar a la ventana de al lado"),
         ("SUPER + arrastrar (clic izq.)", "Mover ventana con el mouse"),
         ("SUPER + arrastrar (clic der.)", "Cambiar tamaño con el mouse"),

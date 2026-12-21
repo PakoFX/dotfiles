@@ -303,6 +303,12 @@ hl.bind(mainMod .. " + right", hl.dsp.focus({ direction = "right" }))
 hl.bind(mainMod .. " + up",    hl.dsp.focus({ direction = "up" }))
 hl.bind(mainMod .. " + down",  hl.dsp.focus({ direction = "down" }))
 
+-- SUPER + TAB: pasar a la siguiente ventana del escritorio (y ponerla al frente)
+hl.bind(mainMod .. " + TAB", function()
+    hl.dispatch(hl.dsp.window.cycle_next())
+    hl.dispatch(hl.dsp.window.bring_to_top())
+end)
+
 -- Paradas (workspaces) 1-10
 for i = 1, 10 do
     local key = i % 10
