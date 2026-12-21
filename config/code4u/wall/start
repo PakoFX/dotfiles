@@ -55,17 +55,31 @@ def running(*pgrep_args):
     return subprocess.run(["pgrep", *pgrep_args], capture_output=True).returncode == 0
 
 
+def arbol(pid):
+    """El proceso y todos sus descendientes (WebKit dibuja en uno con sesión propia: el grupo no basta)."""
+    hijos = {}
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            padre = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError):
+            continue
+        hijos.setdefault(padre, []).append(int(p))
+    out = [pid]
+    for p in out:
+        out += hijos.get(p, [])
+    return out
+
+
 def cerrar(*pgrep_args):
     """Cierra esos fondos con sus procesos hijos; uno en pausa no se cierra hasta despertar."""
     for pid in map(int, run("pgrep", *pgrep_args).split()):
+        procesos = arbol(pid)
         for sig in (signal.SIGTERM, signal.SIGCONT):
-            try:
-                if os.getpgid(pid) == pid:
-                    os.killpg(pid, sig)
-                else:
-                    os.kill(pid, sig)
-            except OSError:
-                pass
+            for p in procesos:
+                try:
+                    os.kill(p, sig)
+                except OSError:
+                    pass
 
 
 def monitors():

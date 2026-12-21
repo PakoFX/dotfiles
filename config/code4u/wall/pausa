@@ -50,12 +50,27 @@ def edad_y_estado(pid):
     return time.clock_gettime(time.CLOCK_BOOTTIME) - nacio, campos[0]
 
 
+def arbol(pid):
+    """El proceso y todos sus descendientes (WebKit dibuja en uno con sesión propia: el grupo no basta)."""
+    hijos = {}
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            padre = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError):
+            continue
+        hijos.setdefault(padre, []).append(int(p))
+    out = [pid]
+    for p in out:
+        out += hijos.get(p, [])
+    return out
+
+
 def senal(pid, sig):
-    # wall/start abre cada fondo en su propio grupo: así también se detienen sus procesos hijos (WebKit)
-    if os.getpgid(pid) == pid:
-        os.killpg(pid, sig)
-    else:
-        os.kill(pid, sig)
+    for p in arbol(pid):
+        try:
+            os.kill(p, sig)
+        except ProcessLookupError:
+            pass
 
 
 # ---------- Hyprland ----------
