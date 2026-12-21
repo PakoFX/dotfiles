@@ -379,7 +379,8 @@ def info_sistema():
 
 ATAJOS = [
     ("Abrir cosas", [
-        ("SUPER + Espacio", "Buscar y abrir apps"),
+        ("SUPER", "Buscar y abrir apps (tócala sola)"),
+        ("SUPER + Espacio", "Cambiar el teclado entre español (con ñ) e inglés"),
         ("SUPER + Enter", "Terminal"),
         ("SUPER + E", "Explorador de archivos"),
         ("SUPER + B", "Navegador"),
@@ -395,6 +396,7 @@ ATAJOS = [
         ("SUPER + SHIFT + V", "Hacer flotante / regresar"),
         ("SUPER + Tab", "Pasar a la siguiente ventana del escritorio"),
         ("SUPER + flechas", "Cambiar a la ventana de al lado"),
+        ("SUPER + SHIFT + flechas", "Mover la ventana"),
         ("SUPER + arrastrar (clic izq.)", "Mover ventana con el mouse"),
         ("SUPER + arrastrar (clic der.)", "Cambiar tamaño con el mouse"),
     ]),
@@ -943,7 +945,7 @@ def main():
             self.fila(g, "Velocidad de repetición", "Cuántas letras por segundo salen al dejar presionada una tecla.", self.ritmo)
             prueba = Gtk.Entry(placeholder_text="Escribe aquí para probar")
             self.fila(g, "Prueba", "", prueba)
-            self.fila(g, "Distribución", "Latinoamericano (latam).")
+            self.fila(g, "Distribución", "Español latinoamericano e inglés. Cambia con SUPER + Espacio.")
             g = self.grupo("Mouse")
             self.sens = self.deslizador(-1, 1, 0.05, lambda v: self.poner("sensitivity", round(v, 2)),
                                         lambda v: "normal" if abs(v) < 0.01 else (f"+{v:.2f}" if v > 0 else f"{v:.2f}"))

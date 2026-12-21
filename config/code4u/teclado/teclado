@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+# Idioma del teclado: español (latam, con ñ) ↔ inglés (us).
+#   teclado          → JSON para el módulo custom/teclado de waybar (TEC · ESP / ENG)
+#   teclado cambiar  → pasa al otro idioma (SUPER + Espacio o clic en TEC) y refresca la barra
+import json, subprocess, sys
+
+NOMBRES = {"Spanish": ("ESP", "Español (Latinoamérica), con ñ"), "English": ("ENG", "Inglés (EE. UU.)")}
+
+
+def actual():
+    try:
+        devs = json.loads(subprocess.run(["hyprctl", "devices", "-j"], capture_output=True, text=True).stdout)
+    except ValueError:
+        return ""
+    teclados = devs.get("keyboards", [])
+    principal = next((k for k in teclados if k.get("main")), teclados[0] if teclados else {})
+    return principal.get("active_keymap", "")
+
+
+def barra():
+    mapa = actual()
+    corto, largo = next((v for k, v in NOMBRES.items() if mapa.startswith(k)), (mapa[:3].upper() or "?", mapa))
+    print(json.dumps({"text": corto, "tooltip": f"{largo}\nSUPER + Espacio o clic: cambiar", "class": corto.lower()},
+                     ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "cambiar":
+        subprocess.run(["hyprctl", "switchxkblayout", "all", "next"], capture_output=True)
+        subprocess.run(["pkill", "-RTMIN+11", "-x", "waybar"], capture_output=True)
+    else:
+        barra()

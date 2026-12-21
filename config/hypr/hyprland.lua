@@ -250,7 +250,7 @@ end
 
 hl.config({
     input = {
-        kb_layout    = "latam",
+        kb_layout    = "latam,us",   -- SUPER + Espacio cambia entre español (con ñ) e inglés
         kb_options   = "",
         repeat_delay = E.repeat_delay,
         repeat_rate  = E.repeat_rate,
@@ -284,7 +284,7 @@ hl.bind(mainMod .. " + I",      hl.dsp.exec_cmd("~/.config/code4u/ajustes/ajuste
 hl.bind(mainMod .. " + CTRL + W", hl.dsp.exec_cmd("~/.config/code4u/wall/pick"))     -- selector de fondos (también como app "Fondos de pantalla")
 hl.bind(mainMod .. " + SHIFT + V", hl.dsp.window.float({ action = "toggle" }))  -- ventana flotante
 hl.bind(mainMod .. " + F",      hl.dsp.window.fullscreen())
-hl.bind(mainMod .. " + SPACE",  hl.dsp.exec_cmd(sfx .. " launch & " .. menu))     -- pantalla de andenes
+hl.bind(mainMod .. " + SPACE",  hl.dsp.exec_cmd("~/.config/code4u/teclado/teclado cambiar"))   -- idioma del teclado: español ↔ inglés; las apps se abren tocando SUPER
 hl.bind(mainMod .. " + R",      hl.dsp.exec_cmd(menu))
 hl.bind(mainMod .. " + L",      hl.dsp.exec_cmd("pidof hyprlock || (" .. sfx .. " lock & hyprlock)")) -- boleto
 
@@ -319,6 +319,11 @@ hl.bind(mainMod .. " + left",  hl.dsp.focus({ direction = "left" }))
 hl.bind(mainMod .. " + right", hl.dsp.focus({ direction = "right" }))
 hl.bind(mainMod .. " + up",    hl.dsp.focus({ direction = "up" }))
 hl.bind(mainMod .. " + down",  hl.dsp.focus({ direction = "down" }))
+
+-- Mover la ventana activa; en la orilla brinca a la otra pantalla
+for _, dir in ipairs({ "left", "right", "up", "down" }) do
+    hl.bind(mainMod .. " + SHIFT + " .. dir, hl.dsp.window.move({ direction = dir }))
+end
 
 -- SUPER + TAB: pasar a la siguiente ventana del escritorio (y ponerla al frente)
 hl.bind(mainMod .. " + TAB", function()

@@ -71,7 +71,7 @@ tooltip label { color: @fg; }
 }
 
 /* módulos: etiqueta chiquita arriba, valor abajo */
-#network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #memory, #battery, #power-profiles-daemon, #custom-fan {
+#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #memory, #battery, #power-profiles-daemon, #custom-fan {
   padding: 0 9px;
   font-size: 11px;
 }

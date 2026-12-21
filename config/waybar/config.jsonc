@@ -6,7 +6,7 @@
   "spacing": 0,
   "modules-left": ["custom/brand", "hyprland/workspaces", "mpris", "custom/cava"],
   "modules-center": ["custom/dep"],
-  "modules-right": ["tray", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "memory", "battery", "power-profiles-daemon", "custom/fan", "custom/notif", "custom/power"],
+  "modules-right": ["tray", "custom/teclado", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "memory", "battery", "power-profiles-daemon", "custom/fan", "custom/notif", "custom/power"],
 
   "custom/brand": {
     "format": "CODE4U",
@@ -70,6 +70,16 @@
     "justify": "right",
     "on-click": "~/.config/code4u/red/red",
     "on-click-right": "kitty -e nmtui"
+  },
+
+  "custom/teclado": {
+    "exec": "~/.config/code4u/teclado/teclado",
+    "return-type": "json",
+    "interval": 30,   // el cambio con SUPER + Espacio llega al instante (señal 11)
+    "signal": 11,
+    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>TEC</span>\n{}",
+    "justify": "right",
+    "on-click": "~/.config/code4u/teclado/teclado cambiar"
   },
 
   "custom/bt": {
