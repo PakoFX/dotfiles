@@ -7,6 +7,7 @@
 #   <MONITOR>   id del fondo de esa pantalla (p. ej. HDMI-A-1)
 #   default     fondo de las pantallas sin elección propia ("code4u" = el de CODE4U)
 #   volumen     0–100 (0 = sin sonido)
+#   fps         cuadros por segundo de las escenas (30 = normal; menos = menos calor)
 #   sonido      "principal" (solo suena la pantalla principal) o "todas"
 #
 # Cómo se reproduce cada tipo:
@@ -193,6 +194,10 @@ def main():
         vol = max(0, min(100, int(read("volumen", "50"))))
     except ValueError:
         vol = 50
+    try:
+        fps = max(5, min(360, int(read("fps", "30"))))
+    except ValueError:
+        fps = 30
     audio_all = read("sonido", "principal") == "todas"
     cat = catalog()
     default = read("default", "code4u")
@@ -221,6 +226,7 @@ def main():
             sounding.add(wid)
         args = ["linux-wallpaperengine"]
         args += ["--volume", str(vol)] if audio else ["--silent"]
+        args += ["--fps", str(fps)]
         if os.path.isdir(ASSETS):
             args += ["--assets-dir", ASSETS]
         spawn(*args, "--screen-root", mon, "--bg", wid, "--scaling", "fill")

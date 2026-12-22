@@ -86,6 +86,26 @@ def sound_menu():
     return True
 
 
+def fps_menu():
+    """Cuadros por segundo de las escenas: menos = menos calor. Los videos y los web no cambian."""
+    fps = read("fps", "30")
+    try:
+        mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
+    except ValueError:
+        mons = []
+    hz = {round(m["refreshRate"]) for m in mons if not m.get("disabled")}   # más que eso no se puede ver
+    notas = {10: "mínimo, se nota a saltos", 15: "poco calor", 20: "menos calor", 30: "normal",
+             45: "más fluido", 60: "muy fluido, más calor"}
+    levels = {str(n): notas.get(n, "máximo de una pantalla, mucho calor")
+              for n in sorted({n for n in notas if n <= max(hz, default=60)} | hz, reverse=True)}
+    entries = [f"󰓅  {l} POR SEGUNDO  ·  {d}" + ("   ●" if l == fps else "") for l, d in levels.items()]
+    ch = rofi(entries, "FLUIDEZ", LIST, list(levels).index(fps) if fps in levels else list(levels).index("30"))
+    if ch is None or list(levels)[ch] == fps:
+        return False
+    write("fps", list(levels)[ch])
+    return True
+
+
 def vidrio_state():
     out = subprocess.run([os.path.join(HERE, "vidrio")], capture_output=True, text=True).stdout
     # "opacidad 42%  ·  desenfoque no"
@@ -147,6 +167,9 @@ def main():
     targets.append("pausa")
     entries.append("󰐊  ANIMACIÓN  ·  en pausa (reanudar)" if read("pausa", "no") == "si"
                    else "󰏤  ANIMACIÓN  ·  pausar (menos calor y batería)")
+    if any(r[1] == "scene" for r in rows):
+        targets.append("fps")
+        entries.append(f"󰓅  FLUIDEZ  ·  escenas a {read('fps', '30')} cuadros por segundo")
     targets.append("steam")
     entries.append("󰓓  BUSCAR MÁS EN STEAM")
 
@@ -171,8 +194,8 @@ def main():
     if target == "colores":
         subprocess.run([os.path.join(HERE, "theme"), "off" if colores_on else "on"])
         return
-    if target == "sonido":
-        if sound_menu():
+    if target in ("sonido", "fps"):
+        if (sound_menu if target == "sonido" else fps_menu)():
             os.execv(os.path.join(HERE, "start"), ["start"])
         return
 

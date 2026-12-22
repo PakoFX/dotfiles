@@ -15,7 +15,7 @@ window {
 mainbox { spacing: 10px; children: [ inputbar, listview ]; }
 inputbar { children: [ prompt ]; padding: 0 0 8px 0; border: 0 0 1px dash 0; border-color: #6b79d659; }
 prompt { font: "Titillium Web Black 14"; text-color: @accent; }
-listview { lines: 7; fixed-height: false; spacing: 4px; scrollbar: false; }
+listview { lines: 9; fixed-height: false; spacing: 4px; scrollbar: false; }
 element { padding: 9px 12px; border: 0 0 0 3px; border-color: transparent; }
 element-text { font: "Titillium Web SemiBold 12"; text-color: @dim; background-color: transparent; }
 element selected { background-color: #e33a8e33; border-color: @accent; }
