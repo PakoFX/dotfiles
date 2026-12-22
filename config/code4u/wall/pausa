@@ -13,6 +13,7 @@ STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local
 ARCHIVO = os.path.join(STATE, "pausa")
 # vidrio.conf solo existe si se ajustó VIDRIO; si no, manda kitty.conf
 KITTY = [os.path.join(HOME, ".config/kitty", n) for n in ("vidrio.conf", "kitty.conf")]
+WEB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "web")
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 CANDADO = os.path.join(RUN, "code4u-fondo-vigilante.lock")
 HYPR = os.path.join(RUN, "hypr", os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""))
@@ -40,7 +41,7 @@ def fondos():
             continue
         nombre = os.path.basename(args[0])
         # el web es «python …/wall/web …»; un editor con ese archivo abierto no cuenta
-        web = nombre.startswith("python") and args[1:2] and args[1].endswith("code4u/wall/web")
+        web = nombre.startswith("python") and args[1:2] and os.path.realpath(args[1]) == WEB
         if nombre in ("mpvpaper", "linux-wallpaperengine") or web:
             out.append((int(pid), args))
     return out

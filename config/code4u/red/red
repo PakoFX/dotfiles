@@ -69,22 +69,24 @@ def estado(rescan=False):
         if t == "802-11-wireless":
             e["guardadas"].setdefault(n, u)   # si hay dos con el mismo nombre, el que nmcli pone primero
     if e["wifi_on"] and e["disp"]:
-        _, out, _ = nm("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+        _, out, _ = nm("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY,DEVICE", "device", "wifi", "list",
                        "--rescan", "yes" if rescan else "auto", timeout=40)
         vistas = {}
         for l in out.splitlines():
-            uso, ssid, sen, seg = (campos(l) + ["", "", "", ""])[:4]
+            uso, ssid, sen, seg, disp = (campos(l) + [""] * 5)[:5]
             if not ssid:
                 continue   # redes ocultas: desde Avanzado
-            r = {"ssid": ssid, "senal": int(sen or 0), "segura": seg not in ("", "--"), "en_uso": uso == "*"}
+            r = {"ssid": ssid, "senal": int(sen or 0), "segura": seg not in ("", "--"), "en_uso": uso == "*",
+                 "disp": disp}
             v = vistas.get(ssid)
             if not v or r["en_uso"] or (r["senal"] > v["senal"] and not v["en_uso"]):
                 vistas[ssid] = r
         redes = sorted(vistas.values(), key=lambda r: (not r["en_uso"], r["ssid"] not in e["guardadas"], -r["senal"]))
         e["redes"] = redes
-        e["actual"] = next((r for r in redes if r["en_uso"]), None)
+        # con dos adaptadores conectados, primero el del panel
+        e["actual"] = min((r for r in redes if r["en_uso"]), key=lambda r: r["disp"] != e["disp"], default=None)
         if e["actual"]:
-            _, out, _ = nm("-g", "IP4.ADDRESS", "device", "show", e["disp"])
+            _, out, _ = nm("-g", "IP4.ADDRESS", "device", "show", e["actual"]["disp"] or e["disp"])
             e["ip"] = out.strip().split("|")[0].split("/")[0]
     return e
 
@@ -180,33 +182,58 @@ def conectar_nueva(disp, ssid, clave=None, espera=60):
 
 
 def wifi_activas():
-    """{adaptador: (uuid, nombre)} de las redes Wi-Fi puestas (o conectándose) en este momento."""
-    _, out, _ = nm("-t", "-f", "DEVICE,UUID,TYPE,NAME", "connection", "show", "--active", timeout=10)
-    filas = [(campos(l) + ["", "", "", ""])[:4] for l in out.splitlines()]
-    return {d: (u, n) for d, u, t, n in filas if t == "802-11-wireless" and d}
+    """{adaptador: (uuid, nombre, ¿ya conectada?)} de las redes Wi-Fi puestas o conectándose. OSError si no se pudo leer."""
+    code, out, _ = nm("-t", "-f", "DEVICE,UUID,TYPE,STATE,NAME", "connection", "show", "--active", timeout=10)
+    if code:
+        raise OSError("nmcli no respondió")
+    filas = [(campos(l) + [""] * 5)[:5] for l in out.splitlines()]
+    return {d: (u, n, s == "activated") for d, u, t, s, n in filas if t == "802-11-wireless" and d}
 
 
-def con_regreso(conectar):
-    """Corre conectar(); si falla, vuelve enseguida a la red en la que estabas.
-    Regresa (código, salida, error, nombre de la red a la que volvió o None)."""
-    antes = wifi_activas()
+def con_regreso(conectar, intento=None):
+    """Corre conectar(); si falla, vuelve enseguida a la red en la que estabas. intento = UUID de la red
+    guardada que se prueba. Regresa (código, salida, error, nombre de la red a la que volvió o None)."""
+    try:
+        antes = {d: v for d, v in wifi_activas().items() if v[2]}
+    except (OSError, subprocess.SubprocessError):
+        antes = {}
     try:
         res = conectar()
     except subprocess.TimeoutExpired:
         res = (1, "", "timeout")
     if res[0] == 0:
         return *res, None
-    volvio = None
-    try:
-        ahora = wifi_activas()
-        for disp, (uuid, nombre) in antes.items():
-            if disp in ahora:   # no se llegó a cortar, ya va de regreso, o alguien puso otra: no se toca
-                continue
-            if nm("connection", "up", "uuid", uuid, "ifname", disp, timeout=30)[0] == 0:
-                volvio = nombre.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass   # la red anterior ya no está al alcance: NetworkManager sigue intentando solo
+    volvio, limite = None, time.monotonic() + 20
+    for disp, (uuid, nombre, _) in antes.items():
+        corto = False
+        while True:
+            try:
+                ahora = wifi_activas()
+                if intento and any(u == intento and ya for u, _, ya in ahora.values()):
+                    return 0, "", "", None   # tardó, pero sí entró
+                u, _, ya = ahora.get(disp, (None, "", False))
+                if u == uuid and ya:         # no se llegó a cortar, o NetworkManager ya la regresó
+                    volvio = nombre.strip() if corto else volvio
+                    break
+                corto = True
+                if u is None or u == intento:
+                    if nm("connection", "up", "uuid", uuid, "ifname", disp, timeout=30)[0] == 0:
+                        volvio = nombre.strip()
+                    break                    # si no se pudo, NetworkManager sigue intentando solo
+                if u != uuid and ya:         # mientras tanto alguien puso otra: se respeta
+                    break
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if time.monotonic() > limite:
+                break
+            time.sleep(0.3)                  # algo se está conectando: esperar a ver en qué queda
     return *res, volvio
+
+
+def olvidar_red(uuid):
+    if any(u == uuid for u, _, _ in wifi_activas().values()):   # la lista podía ser de hace rato
+        return 1, "", "Esa es la red que estás usando. Desconéctala primero."
+    return nm("connection", "delete", "uuid", uuid)
 
 
 def mensaje_error(err):
@@ -217,7 +244,9 @@ def mensaje_error(err):
         return "Esa red ya no está al alcance."
     if "timeout" in t or "timed out" in t:
         return "La red no respondió. Acércate al módem o intenta otra vez."
-    return "No se pudo conectar: " + err.splitlines()[-1].removeprefix("Error: ")[:120]
+    if not err.strip():
+        return "No se pudo conectar."
+    return "No se pudo conectar: " + err.strip().splitlines()[-1].removeprefix("Error: ")[:120]
 
 
 # ---------------------------------------------------------------- ventana
@@ -305,7 +334,8 @@ def servicio(abrir=False):
         return BARRAS[min(3, senal // 25)]
 
     # abrir/cerrar: cada vez se arma una ventana nueva (con datos frescos) y al cerrar se destruye
-    panel = {"win": None}   # «actual» ya es la caja de la red conectada dentro de armar
+    # ocupado: hay una acción en curso (conectar, olvidar…), aunque se cierre y se vuelva a abrir la ventana
+    panel = {"win": None, "ocupado": False, "aviso": ""}   # «actual» ya es la caja de la red conectada dentro de armar
     ultimo = {"e": None}   # lo último que se leyó: se muestra al abrir mientras nmcli busca de nuevo
 
     def cerrar(*_):
@@ -381,11 +411,11 @@ def servicio(abrir=False):
         pie.append(avanzado)
         tarjeta.append(pie)
 
-        # ocupado: hay una acción en curso (conectar, olvidar…). Leer las redes no bloquea los clics.
+        # Leer las redes no bloquea los clics; solo una acción en curso (panel["ocupado"]).
         # lectura: número de la última lectura pedida; una más vieja se descarta. espera: lectura lista que
         # no se pinta todavía porque estás escribiendo una contraseña. orden: para que la lista no brinque.
-        st = {"e": None, "abierta": None, "ocupado": False, "sw_bloq": False,
-              "lectura": 0, "leyendo": False, "espera": None, "orden": [], "visto": None}
+        st = {"e": None, "abierta": None, "sw_bloq": False,
+              "lectura": 0, "leyendo": False, "espera": None, "orden": [], "visto": None, "filas": {}}
 
         def avisar(texto, error=True):
             aviso.set_text(texto)
@@ -396,18 +426,36 @@ def servicio(abrir=False):
 
         def trabajar(fn, luego, *args):
             """Una acción: corre fn(*args) en un hilo y luego(resultado) en GTK. Mientras, no se acepta otra."""
-            st["ocupado"] = True
+            panel["ocupado"] = True
             st["lectura"] += 1   # lo que se esté leyendo ya va a salir viejo
             st["leyendo"], st["espera"] = False, None
+            cerrar_formularios()
             girar()
-            en_hilo(fn, args, lambda res: (st.update(ocupado=False), girar(), luego(res)))
+
+            def acabo(res):
+                panel["ocupado"] = False
+                if panel["win"]:   # la ventana de ahora, que puede no ser la que empezó
+                    panel["girar"]()
+                    luego(res)
+            en_hilo(fn, args, acabo, siempre=True)
+
+        def cerrar_formularios(menos=None):
+            if not menos:
+                st["abierta"] = None
+            hijo = lista.get_first_child()
+            while hijo:
+                f = hijo.get_last_child()
+                if f is not menos and f and f.has_css_class("form"):
+                    f.set_visible(False)
+                hijo = hijo.get_next_sibling()
 
         def girar():
-            activo = st["ocupado"] or st["leyendo"]
+            activo = panel["ocupado"] or st["leyendo"]
+            sw.set_sensitive(not panel["ocupado"])
             girando.start() if activo else girando.stop()
             recargar.set_sensitive(not activo)
 
-        def en_hilo(fn, args, luego):
+        def en_hilo(fn, args, luego, siempre=False):
             def hilo():
                 try:
                     res = fn(*args)
@@ -416,7 +464,7 @@ def servicio(abrir=False):
                 GLib.idle_add(lambda: (fin(res), False)[1])
 
             def fin(res):
-                if panel["win"] is not win:   # el panel se cerró mientras nmcli trabajaba
+                if panel["win"] is not win and not siempre:   # el panel se cerró mientras nmcli trabajaba
                     return
                 luego(res)
             threading.Thread(target=hilo, daemon=True).start()
@@ -473,7 +521,7 @@ def servicio(abrir=False):
                 fila.append(etiqueta(barras(r["senal"]), "barras", "fuerte"))
                 desc = Gtk.Button(label="Desconectar", valign=Gtk.Align.CENTER)
                 desc.add_css_class("secundario")
-                desc.connect("clicked", lambda *_: accion(lambda: nm("device", "disconnect", e["disp"]), ""))
+                desc.connect("clicked", lambda *_: accion(lambda: nm("device", "disconnect", r["disp"] or e["disp"]), ""))
                 fila.append(desc)
                 actual.append(fila)
             elif e["cable"]:
@@ -494,6 +542,7 @@ def servicio(abrir=False):
             if altura:   # y se queda donde la habías bajado
                 GLib.timeout_add(50, lambda: (scroll.get_vadjustment().set_value(altura), False)[1])
             vaciar(lista)
+            st["filas"].clear()
             if not e["disp"]:
                 lista.append(etiqueta("No se encontró una tarjeta Wi-Fi.", "vacio", x=0.5))
                 return
@@ -533,7 +582,7 @@ def servicio(abrir=False):
                 olvidar.add_css_class("icono")
                 olvidar.add_css_class("quitar")
                 olvidar.connect("clicked", lambda *_: accion(
-                    lambda: nm("connection", "delete", "uuid", e["guardadas"][r["ssid"]]), f"Se olvidó «{r['ssid']}»."))
+                    lambda: olvidar_red(e["guardadas"][r["ssid"]]), f"Se olvidó «{r['ssid']}»."))
                 dentro.append(olvidar)
 
             # debajo de la fila: la contraseña (redes protegidas sin guardar) o, si ya estás en otra red,
@@ -564,9 +613,11 @@ def servicio(abrir=False):
                 """Red guardada o abierta: no hace falta contraseña."""
                 fn = ((lambda: nm("connection", "up", "uuid", e["guardadas"][r["ssid"]], timeout=60)) if guardada
                       else (lambda: conectar_nueva(e["disp"], r["ssid"])))
-                accion(lambda: con_regreso(fn), f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
+                accion(lambda: con_regreso(fn, e["guardadas"][r["ssid"]] if guardada else None), f"Conectado a «{r['ssid']}».", conectando=r["ssid"])
 
             def enviar(*_):
+                if panel["ocupado"]:
+                    return
                 if not pide_clave:
                     st["abierta"] = None
                     form.set_visible(False)
@@ -590,36 +641,53 @@ def servicio(abrir=False):
             cancelar.connect("clicked", cerrar_form)
 
             def elegir(*_):
-                if st["ocupado"]:
+                if panel["ocupado"]:
                     return
-                puesta = st["e"]["actual"]
-                if not pide_clave and not puesta:   # no estás en ninguna red: no hay nada que confirmar
+                if form.get_visible():
+                    cerrar_form()
+                elif pide_clave:
+                    abrir_form()
+                else:   # la lista puede ser de hace rato: se pregunta ahora mismo en qué red estás (unos ms)
+                    en_hilo(wifi_activas, (), confirmar)
+
+            def confirmar(activas):
+                if panel["ocupado"]:
+                    return
+                if not cont.get_parent():   # la lista se rehízo mientras tanto: sigue en la fila nueva
+                    if r["ssid"] in st["filas"]:
+                        st["filas"][r["ssid"]](activas)
+                    return
+                if isinstance(activas, Exception):
+                    pregunta.set_text(f"¿Cambiar a «{r['ssid'].strip()}»?")
+                    abrir_form()
+                    return
+                if guardada and any(u == e["guardadas"][r["ssid"]] for u, _, _ in activas.values()):
+                    avisar(f"Ya estás en «{r['ssid'].strip()}».", error=False)
+                    refrescar()
+                elif not activas:   # no estás en ninguna red: no hay nada que confirmar
                     entrar()
                 else:
-                    if puesta:
-                        pregunta.set_text(f"Estás en «{puesta['ssid'].strip()}». ¿Cambiar a «{r['ssid'].strip()}»?")
-                    st["abierta"] = None if form.get_visible() else r["ssid"]
-                    # cierra los otros formularios abiertos
-                    hijo = lista.get_first_child()
-                    while hijo:
-                        f = hijo.get_last_child()
-                        if f is not form and f.has_css_class("form"):
-                            f.set_visible(False)
-                        hijo = hijo.get_next_sibling()
-                    form.set_visible(st["abierta"] == r["ssid"])
-                    if form.get_visible():
-                        (clave if pide_clave else conectar).grab_focus()
-                    else:
-                        soltar()
+                    puesta = " y ".join(f"«{n.strip()}»" for _, n, _ in activas.values())
+                    pregunta.set_text(f"Estás en {puesta}. ¿Cambiar a «{r['ssid'].strip()}»?")
+                    abrir_form()
+
+            def abrir_form():
+                st["abierta"] = r["ssid"]
+                cerrar_formularios(menos=form)
+                form.set_visible(True)
+                (clave if pide_clave else conectar).grab_focus()
             boton.connect("clicked", elegir)
+            st["filas"][r["ssid"]] = confirmar if not pide_clave else lambda _a: abrir_form()
             return cont
 
         def accion(fn, ok, conectando=None):
-            if st["ocupado"]:
+            if panel["ocupado"]:
                 return
-            avisar(f"Conectando a «{conectando}»…", error=False) if conectando else avisar("")
+            panel["aviso"] = f"Conectando a «{conectando}»…" if conectando else ""
+            avisar(panel["aviso"], error=False)
 
             def hecho(res):
+                avisar, refrescar = panel["avisar"], panel["refrescar"]
                 if isinstance(res, Exception):
                     # mensaje fijo: el texto de la excepción puede traer el comando completo
                     avisar("No se pudo: tardó demasiado." if isinstance(res, subprocess.TimeoutExpired) else "No se pudo.")
@@ -630,12 +698,12 @@ def servicio(abrir=False):
                     elif conectando:
                         avisar(mensaje_error(err) + (f" Regresaste a «{volvio[0]}»." if volvio and volvio[0] else ""))
                     else:
-                        avisar(err.splitlines()[-1] if err else "No se pudo.")
+                        avisar(err.strip().splitlines()[-1] if err.strip() else "No se pudo.")
                 refrescar()
             trabajar(fn, hecho)
 
         def wifi(w, on):
-            if st["sw_bloq"]:
+            if st["sw_bloq"] or panel["ocupado"]:
                 return False
             accion(lambda: nm("radio", "wifi", "on" if on else "off"), "")
             return False
@@ -661,6 +729,9 @@ def servicio(abrir=False):
         clic.connect("pressed", clic_fuera)
         win.add_controller(clic)
 
+        panel.update(avisar=avisar, refrescar=refrescar, girar=girar)
+        if panel["ocupado"]:   # se cerró y se volvió a abrir a media conexión: al terminar se vuelve a leer
+            avisar(panel["aviso"], error=False)
         if ultimo["e"]:
             pintar(ultimo["e"])
         else:

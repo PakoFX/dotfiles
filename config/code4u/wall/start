@@ -73,7 +73,8 @@ def arbol(pid):
 
 def es_web(a):
     """¿Esos argumentos son «python …/wall/web …»? (un editor con ese archivo abierto no cuenta)"""
-    return os.path.basename(a[0]).startswith("python") and len(a) > 1 and a[1].endswith("code4u/wall/web")
+    return (os.path.basename(a[0]).startswith("python") and len(a) > 1
+            and os.path.realpath(a[1]) == os.path.join(HERE, "web"))
 
 
 def fondos_web():
