@@ -216,7 +216,8 @@ def con_regreso(conectar, intento=None):
                     volvio = nombre.strip() if corto else volvio
                     break
                 corto = True
-                if u is None or u == intento:
+                # la que se probaba puede entrar todavía: se le da chance hasta el límite
+                if u is None or (u == intento and time.monotonic() > limite):
                     if nm("connection", "up", "uuid", uuid, "ifname", disp, timeout=30)[0] == 0:
                         volvio = nombre.strip()
                     break                    # si no se pudo, NetworkManager sigue intentando solo
@@ -224,7 +225,7 @@ def con_regreso(conectar, intento=None):
                     break
             except (OSError, subprocess.SubprocessError):
                 pass
-            if time.monotonic() > limite:
+            if time.monotonic() > limite + 1:   # +1: deja pasar una vuelta más para regresar
                 break
             time.sleep(0.3)                  # algo se está conectando: esperar a ver en qué queda
     return *res, volvio
@@ -415,7 +416,7 @@ def servicio(abrir=False):
         # lectura: número de la última lectura pedida; una más vieja se descarta. espera: lectura lista que
         # no se pinta todavía porque estás escribiendo una contraseña. orden: para que la lista no brinque.
         st = {"e": None, "abierta": None, "sw_bloq": False,
-              "lectura": 0, "leyendo": False, "espera": None, "orden": [], "visto": None, "filas": {}}
+              "lectura": 0, "leyendo": False, "espera": None, "orden": [], "visto": None, "filas": {}, "clic": 0}
 
         def avisar(texto, error=True):
             aviso.set_text(texto)
@@ -429,6 +430,7 @@ def servicio(abrir=False):
             panel["ocupado"] = True
             st["lectura"] += 1   # lo que se esté leyendo ya va a salir viejo
             st["leyendo"], st["espera"] = False, None
+            st["clic"] += 1
             cerrar_formularios()
             girar()
 
@@ -521,7 +523,8 @@ def servicio(abrir=False):
                 fila.append(etiqueta(barras(r["senal"]), "barras", "fuerte"))
                 desc = Gtk.Button(label="Desconectar", valign=Gtk.Align.CENTER)
                 desc.add_css_class("secundario")
-                desc.connect("clicked", lambda *_: accion(lambda: nm("device", "disconnect", r["disp"] or e["disp"]), ""))
+                desc.connect("clicked", lambda *_, disp=r["disp"] or e["disp"]: accion(
+                    lambda: nm("device", "disconnect", disp), ""))
                 fila.append(desc)
                 actual.append(fila)
             elif e["cable"]:
@@ -643,12 +646,14 @@ def servicio(abrir=False):
             def elegir(*_):
                 if panel["ocupado"]:
                     return
+                st["clic"] += 1   # si había otra red esperando respuesta, ya no cuenta
                 if form.get_visible():
                     cerrar_form()
                 elif pide_clave:
                     abrir_form()
                 else:   # la lista puede ser de hace rato: se pregunta ahora mismo en qué red estás (unos ms)
-                    en_hilo(wifi_activas, (), confirmar)
+                    turno = st["clic"]
+                    en_hilo(wifi_activas, (), lambda a: confirmar(a) if turno == st["clic"] else None)
 
             def confirmar(activas):
                 if panel["ocupado"]:
@@ -661,8 +666,9 @@ def servicio(abrir=False):
                     pregunta.set_text(f"¿Cambiar a «{r['ssid'].strip()}»?")
                     abrir_form()
                     return
-                if guardada and any(u == e["guardadas"][r["ssid"]] for u, _, _ in activas.values()):
-                    avisar(f"Ya estás en «{r['ssid'].strip()}».", error=False)
+                mia = [ya for u, _, ya in activas.values() if guardada and u == e["guardadas"][r["ssid"]]]
+                if mia:
+                    avisar(("Ya estás en" if any(mia) else "Ya se está conectando a") + f" «{r['ssid'].strip()}».", error=False)
                     refrescar()
                 elif not activas:   # no estás en ninguna red: no hay nada que confirmar
                     entrar()
