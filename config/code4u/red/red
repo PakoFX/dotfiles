@@ -113,18 +113,24 @@ def conectar_nueva(disp, ssid, clave=None, espera=60):
                                lambda _b, _s, ruta, _i, _n, p: estados.__setitem__(ruta, p.unpack()))
     listo = False
     try:
-        dev = next((d for d in llamar(raiz, NM, "GetDevices", None, "(ao)")[0]
-                    if prop(d, NM + ".Device", "Interface") == disp), None)
-        aps = []
-        for ap in llamar(dev, NM + ".Device.Wireless", "GetAllAccessPoints", None, "(ao)")[0] if dev else []:
+        aps = []   # (¿es el adaptador del panel?, señal, punto de acceso, adaptador): la lista junta todos los adaptadores
+        for d in llamar(raiz, NM, "GetDevices", None, "(ao)")[0]:
             try:
-                if bytes(prop(ap, NM + ".AccessPoint", "Ssid")) == ssid.encode():
-                    aps.append((prop(ap, NM + ".AccessPoint", "Strength"), ap))
-            except GLib.Error:   # ese punto de acceso acaba de desaparecer
-                pass
+                if prop(d, NM + ".Device", "DeviceType") != 2:   # 2 = Wi-Fi
+                    continue
+                suyo = prop(d, NM + ".Device", "Interface") == disp
+                vistos = llamar(d, NM + ".Device.Wireless", "GetAllAccessPoints", None, "(ao)")[0]
+            except GLib.Error:   # adaptador recién desconectado
+                continue
+            for a in vistos:
+                try:
+                    if bytes(prop(a, NM + ".AccessPoint", "Ssid")) == ssid.encode():
+                        aps.append((suyo, prop(a, NM + ".AccessPoint", "Strength"), a, d))
+                except GLib.Error:   # ese punto de acceso acaba de desaparecer
+                    pass
         if not aps:
             return 1, "", "no network with ssid"
-        ap = max(aps)[1]
+        _, _, ap, dev = max(aps)
         ajustes = {}
         if clave is not None:
             wpa, rsn = (prop(ap, NM + ".AccessPoint", x) for x in ("WpaFlags", "RsnFlags"))

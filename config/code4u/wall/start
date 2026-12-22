@@ -23,9 +23,8 @@ STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local
 OLD_STATE = os.path.join(os.path.dirname(STATE), "wall")   # versión anterior: un solo fondo para todo
 VID = os.path.join(HOME, ".config/hypr/wall/code4u-loop.mp4")
 ASSETS = os.path.join(HOME, ".local/share/Steam/steamapps/common/wallpaper_engine/assets")
-# anclados al inicio: un editor con estos archivos abiertos no es un fondo
+# anclado al inicio: un editor con ese archivo abierto no es un fondo
 LWE_PATTERN = r"^(\./|/opt/linux-wallpaperengine/)?linux-wallpaperengine( |$)"
-WEB_PATTERN = r"^[^ ]*python[^ ]* [^ ]*code4u/wall/web( |$)"
 MPV_OPTS = "loop hwdec=vaapi panscan=1.0 vo=gpu profile=fast"
 
 
@@ -71,10 +70,30 @@ def arbol(pid):
     return out
 
 
-def cerrar(*pgrep_args):
+def es_web(a):
+    """¿Esos argumentos son «python …/wall/web …»? (un editor con ese archivo abierto no cuenta)"""
+    return os.path.basename(a[0]).startswith("python") and len(a) > 1 and a[1].endswith("code4u/wall/web")
+
+
+def fondos_web():
+    out = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if es_web(open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace").split("\0")):
+                out.append(int(pid))
+        except OSError:
+            pass
+    return out
+
+
+def pgrep(*args):
+    return [int(p) for p in run("pgrep", *args).split()]
+
+
+def cerrar(pids):
     """Cierra esos fondos con sus procesos hijos; uno en pausa no se cierra hasta despertar."""
     fds = []                     # pidfd: la señal nunca le llega a otro proceso que herede el número
-    for p in {p for pid in map(int, run("pgrep", *pgrep_args).split()) for p in arbol(pid)}:
+    for p in {p for pid in pids for p in arbol(pid)}:
         try:
             fds.append(os.pidfd_open(p))
         except OSError:
@@ -109,7 +128,7 @@ def corre(tipo, mon):
             return True
         if tipo == "scene" and nombre == "linux-wallpaperengine" and ("--screen-root", mon) in zip(a, a[1:]):
             return True
-        if tipo == "web" and nombre.startswith("python") and a[1].endswith("code4u/wall/web") and any(x.startswith(mon + "=") for x in a):
+        if tipo == "web" and es_web(a) and any(x.startswith(mon + "=") for x in a):
             return True
     return False
 
@@ -164,8 +183,8 @@ def main():
         with open(OLD_STATE) as f:
             write("default", f.read().strip() or "code4u")
 
-    for quien in (["-x", "mpvpaper"], ["-f", LWE_PATTERN], ["-f", WEB_PATTERN]):
-        cerrar(*quien)
+    for buscar in (lambda: pgrep("-x", "mpvpaper"), lambda: pgrep("-f", LWE_PATTERN), fondos_web):
+        cerrar(buscar())
     if len(sys.argv) > 1 and sys.argv[1] == "static":
         static()
         return
@@ -240,7 +259,7 @@ def main():
         if fallo:
             respaldo(fallo, {cat[elegido[m]][2] for m in fallo}, motivo)
 
-    if running("-x", "mpvpaper") or running("-f", LWE_PATTERN) or running("-f", WEB_PATTERN):
+    if running("-x", "mpvpaper") or running("-f", LWE_PATTERN) or fondos_web():
         time.sleep(1.5)
         subprocess.run(["pkill", "-x", "hyprpaper"])
     else:

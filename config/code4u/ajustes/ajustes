@@ -76,6 +76,8 @@ def escribir(ruta, txt):
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     with open(ruta + ".tmp", "w") as f:
         f.write(txt)
+    if os.path.exists(ruta):
+        os.chmod(ruta + ".tmp", os.stat(ruta).st_mode & 0o777)
     os.replace(ruta + ".tmp", ruta)
 
 
