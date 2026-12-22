@@ -193,10 +193,18 @@ def wifi_activas():
 def con_regreso(conectar, intento=None):
     """Corre conectar(); si falla, vuelve enseguida a la red en la que estabas. intento = UUID de la red
     guardada que se prueba. Regresa (código, salida, error, nombre de la red a la que volvió o None)."""
-    try:
-        antes = {d: v for d, v in wifi_activas().items() if v[2]}
-    except (OSError, subprocess.SubprocessError):
-        antes = {}
+    def leer():
+        try:
+            return wifi_activas()
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    antes = leer()
+    if antes is None:
+        antes = leer()
+    if antes is None:   # sin saber en qué red estás no habría a dónde regresar
+        return 1, "", "no se pudo revisar en qué red estás; no se cambió nada. Intenta otra vez.", None
+    antes = {d: v for d, v in antes.items() if v[2]}
     try:
         res = conectar()
     except subprocess.TimeoutExpired:
@@ -207,25 +215,30 @@ def con_regreso(conectar, intento=None):
     for disp, (uuid, nombre, _) in antes.items():
         corto = False
         while True:
-            try:
-                ahora = wifi_activas()
+            tarde = time.monotonic() > limite
+            ahora = leer()
+            if ahora is None:
+                regresar = tarde             # no se pudo leer en todo ese tiempo: más vale regresar
+            else:
                 if intento and any(u == intento and ya for u, _, ya in ahora.values()):
                     return 0, "", "", None   # tardó, pero sí entró
                 u, _, ya = ahora.get(disp, (None, "", False))
                 if u == uuid and ya:         # no se llegó a cortar, o NetworkManager ya la regresó
                     volvio = nombre.strip() if corto else volvio
                     break
+                if ya:                       # mientras tanto alguien puso otra: se respeta
+                    break
                 corto = True
                 # la que se probaba puede entrar todavía: se le da chance hasta el límite
-                if u is None or (u == intento and time.monotonic() > limite):
+                regresar = u is None or (tarde and u == intento)
+            if regresar:
+                try:
                     if nm("connection", "up", "uuid", uuid, "ifname", disp, timeout=30)[0] == 0:
                         volvio = nombre.strip()
-                    break                    # si no se pudo, NetworkManager sigue intentando solo
-                if u != uuid and ya:         # mientras tanto alguien puso otra: se respeta
-                    break
-            except (OSError, subprocess.SubprocessError):
-                pass
-            if time.monotonic() > limite + 1:   # +1: deja pasar una vuelta más para regresar
+                except (OSError, subprocess.SubprocessError):
+                    pass                     # NetworkManager sigue intentando solo
+                break
+            if tarde:
                 break
             time.sleep(0.3)                  # algo se está conectando: esperar a ver en qué queda
     return *res, volvio
@@ -638,6 +651,7 @@ def servicio(abrir=False):
             clave.connect("activate", enviar)
 
             def cerrar_form(*_):
+                st["clic"] += 1   # cancelar también descarta una red que estuviera esperando respuesta
                 st["abierta"] = None
                 form.set_visible(False)
                 soltar()
