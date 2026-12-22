@@ -218,7 +218,9 @@ def con_regreso(conectar, intento=None):
             tarde = time.monotonic() > limite
             ahora = leer()
             if ahora is None:
-                regresar = tarde             # no se pudo leer en todo ese tiempo: más vale regresar
+                # sin poder leer, al final más vale regresar; con dos adaptadores, solo el que sí se vio
+                # cortado (en el otro puede haber una red que alguien eligió mientras tanto)
+                regresar = tarde and (corto or len(antes) == 1)
             else:
                 if intento and any(u == intento and ya for u, _, ya in ahora.values()):
                     return 0, "", "", None   # tardó, pero sí entró
