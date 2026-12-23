@@ -65,6 +65,7 @@ command -v fzf >/dev/null && source <(fzf --zsh) && export FZF_DEFAULT_OPTS="--c
 command -v zoxide >/dev/null && eval "$(zoxide init zsh --cmd cd)"
 if command -v eza >/dev/null; then
   alias ls='eza --icons --group-directories-first' ll='eza -l --icons --git --group-directories-first' la='eza -la --icons --git' lt='eza --tree --level=2 --icons'
+  [[ $TERM == linux ]] && alias ls='eza --group-directories-first' ll='eza -l --git --group-directories-first' la='eza -la --git' lt='eza --tree --level=2'   # sin íconos
 fi
 command -v bat >/dev/null && alias cat='bat -pp' && export BAT_THEME=base16
 alias v=nvim vim=nvim lg=lazygit zj="zellij attach -c code4u" ff=fastfetch
@@ -72,9 +73,10 @@ alias pacs='sudo pacman -S' pacu='sudo pacman -Syu' pacr='sudo pacman -Rns'
 
 # ---------- prompt ----------
 if [[ $TERM != linux ]] && command -v starship >/dev/null; then eval "$(starship init zsh)"
+elif [[ $TERM == linux ]]; then PROMPT=$'%F{green}%~ %(?.%F{magenta}.%F{red})>%f '   # terminal negra: su letra no tiene ❯ ni íconos
 else PROMPT=$'%F{#7fd6a8}%n%F{#aab4f2}@%F{#6b79d6}code4u %F{#aab4f2}%~\n%(?.%F{#e33a8e}.%F{#d8323c})❯%f '; fi
 
-[[ -o interactive ]] && [[ -z "$ZELLIJ$ZELLIJ_SESSION_NAME" ]] && [[ "$(ps -o comm= -p $PPID)" != zellij* ]] && command -v fastfetch >/dev/null && fastfetch
+[[ -o interactive ]] && [[ $TERM != linux ]] && [[ -z "$ZELLIJ$ZELLIJ_SESSION_NAME" ]] && [[ "$(ps -o comm= -p $PPID)" != zellij* ]] && command -v fastfetch >/dev/null && fastfetch
 
 # espacio libre en el disco, estilo Windows (una sola línea si / y /home comparten partición)
 disco() {
