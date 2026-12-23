@@ -209,7 +209,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/code4u/barra/tamano arrancar")   -- waybar con el tamaño de Ajustes → Apariencia
     hl.exec_cmd("~/.config/code4u/avisos arrancar")   -- avisos tipo boleto
     hl.exec_cmd("hypridle")
-    hl.exec_cmd("hyprsunset")   -- luz nocturna automática (~/.config/hypr/hyprsunset.conf)
+    hl.exec_cmd("~/.config/code4u/luz arrancar")   -- luz nocturna: horario en ~/.config/hypr/hyprsunset.conf, o apagada (Ajustes → Pantalla)
     hl.exec_cmd("~/.config/code4u/reloj/reloj servicio")   -- calendario y alarmas cargados para que abran al instante
     hl.exec_cmd("~/.config/code4u/red/red servicio")   -- panel de red cargado para que abra al instante
     hl.exec_cmd("~/.config/code4u/bt/bt servicio")   -- panel de Bluetooth cargado para que abra al instante
