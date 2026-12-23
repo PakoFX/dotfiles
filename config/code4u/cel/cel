@@ -8,6 +8,8 @@
 # Por debajo usa dos programas: KDE Connect (notificaciones, archivos, batería, música; por Wi-Fi) y
 # scrcpy (la pantalla; por ADB). Colores en cel.css (plantilla en ~/dotfiles/.plantillas-tema).
 import json, os, re, signal, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import sin_nvidia
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
@@ -366,6 +368,7 @@ def servicio(abrir=False):
         return
     signal.signal(signal.SIGUSR1, signal.SIG_IGN)   # hasta que esté el manejador
 
+    sin_nvidia.poner()
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
@@ -642,6 +645,7 @@ def servicio(abrir=False):
         else:
             cuerpo.append(etiqueta("Leyendo…", "vacio"))
         win.present()
+        sin_nvidia.quitar()
         refrescar()
         return win
 

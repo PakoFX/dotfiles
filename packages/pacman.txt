@@ -93,6 +93,7 @@ rofi
 rofimoji
 satty
 slurp
+snapshot
 sof-firmware
 starship
 sudo

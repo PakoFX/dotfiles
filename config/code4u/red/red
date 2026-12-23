@@ -6,6 +6,8 @@
 #   red avanzado → nmtui en kitty (VPN, IP fija, redes ocultas…)
 # Usa NetworkManager (nmcli). Colores en red.css (plantilla en ~/dotfiles/.plantillas-tema).
 import os, signal, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import sin_nvidia
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
@@ -318,6 +320,7 @@ def servicio(abrir=False):
     # hasta que esté el manejador, la señal no debe matarlo
     signal.signal(signal.SIGUSR1, signal.SIG_IGN)
 
+    sin_nvidia.poner()
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
@@ -759,6 +762,7 @@ def servicio(abrir=False):
         else:
             actual.append(etiqueta("Buscando redes…", "sub"))
         win.present()
+        sin_nvidia.quitar()
         refrescar(rescan=True)
         return win
 

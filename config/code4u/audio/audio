@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+# Mezclador de la barra (clic derecho en VOL), como el de Windows:
+#   audio           → abre/cierra el panel: por dónde suena todo, y el volumen, silencio y salida de cada app
+#   audio servicio  → se queda cargado en segundo plano (lo arranca Hyprland) para que el panel abra al
+#                     instante: `audio` solo le manda una señal (SIGUSR1)
+# Usa pactl. Cada app sigue a la salida general hasta que le eliges otra; con «La general» vuelve a seguirla.
+# WirePlumber recuerda el volumen y la salida de cada app.
+# Colores en audio.css (plantilla en ~/dotfiles/.plantillas-tema).
+import json, os, re, signal, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import sin_nvidia
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+PIDF = os.path.join(RUN, "code4u-audio-servicio.pid")
+LOCK = os.path.join(RUN, "code4u-audio-servicio.lock")
+
+
+def entorno_limpio():
+    """Sin el LD_PRELOAD de gtk4-layer-shell: las apps GTK3 truenan con él."""
+    env = dict(os.environ)
+    pre = " ".join(x for x in env.get("LD_PRELOAD", "").split() if "gtk4-layer-shell" not in x)
+    if pre:
+        env["LD_PRELOAD"] = pre
+    else:
+        env.pop("LD_PRELOAD", None)
+    return env
+
+
+# ---------------------------------------------------------------- pactl
+def cmd(*args):
+    """(salió bien, texto)"""
+    try:
+        r = subprocess.run(args, capture_output=True, timeout=5, env=entorno_limpio())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).decode(errors="replace").strip()
+
+
+def lista(tipo):
+    ok, out = cmd("pactl", "-f", "json", "list", tipo)
+    if not ok:
+        raise RuntimeError(out or "pactl no respondió")
+    return json.loads(out or "[]")
+
+
+def volumen(d):
+    v = [int(c["value_percent"].rstrip("%")) for c in (d.get("volume") or {}).values()]
+    return max(v) if v else 0
+
+
+def salidas():
+    out = []
+    for s in lista("sinks"):
+        puerto = next((p for p in s.get("ports", []) if p["name"] == s.get("active_port")), {})
+        if puerto.get("availability") == "not available":
+            continue   # HDMI sin nada conectado, etc.
+        pr, nombre = s.get("properties", {}), s["name"]
+        desc = s.get("description") or nombre
+        if nombre.startswith("bluez_"):
+            texto, icono = desc, "󰂰"
+        elif "HDMI" in nombre or "hdmi" in nombre:
+            texto, icono = "Monitor (HDMI)", "󰍹"
+        elif "Headphones" in nombre or puerto.get("type") == "Headphones":
+            texto, icono = "Audífonos (cable)", "󰋋"
+        elif puerto.get("type") == "Speaker" or pr.get("device.form_factor") == "internal":
+            texto, icono = "Bocinas de la laptop", "󰓃"
+        elif pr.get("device.bus") == "usb":
+            texto, icono = f"{desc} (USB)", "󰋋"
+        else:
+            texto, icono = desc, "󰕾"
+        out.append({"id": s["index"], "nombre": nombre, "serie": str(pr.get("object.serial", s["index"])),
+                    "texto": texto, "icono": icono, "vol": volumen(s), "mudo": bool(s.get("mute"))})
+    return out
+
+
+def fijadas():
+    """{id del nodo: salida} de las apps que tienen una salida elegida a mano."""
+    res = {}
+    for l in cmd("pw-metadata")[1].splitlines():
+        m = re.search(r"id:(\d+) key:'target\.object' value:'([^']*)'", l)
+        if m and m.group(2) not in ("", "-1"):
+            res[m.group(1)] = m.group(2)
+    return res
+
+
+def estado():
+    sal = salidas()
+    general = cmd("pactl", "get-default-sink")[1]
+    fij = fijadas()
+    apps = []
+    for i in lista("sink-inputs"):
+        pr = i.get("properties", {})
+        if pr.get("media.role") == "event":
+            continue   # timbres de medio segundo
+        nombre = (pr.get("application.name") or pr.get("application.process.binary")
+                  or pr.get("node.name") or "App sin nombre")
+        titulo = pr.get("media.name") or ""
+        if titulo.lower() in ("playback", "audio stream", "audiostream", "playstream", nombre.lower()):
+            titulo = ""
+        nodo = str(pr.get("object.id", ""))
+        fija = fij.get(nodo)
+        elegida = next((s["nombre"] for s in sal if fija and fija in (s["serie"], s["nombre"])), None)
+        apps.append({"id": i["index"], "nodo": nodo, "nombre": nombre[:1].upper() + nombre[1:], "titulo": titulo,
+                     "iconos": [pr.get("application.icon_name"), pr.get("application.process.binary"), nombre.lower()],
+                     "pausa": bool(i.get("corked")), "vol": volumen(i), "mudo": bool(i.get("mute")),
+                     "elegida": elegida})
+    apps.sort(key=lambda a: (a["nombre"].lower(), a["id"]))
+    return {"salidas": sal, "general": general, "apps": apps}
+
+
+def mandar(app, salida):
+    """Manda una app a una salida fija; salida=None: que siga a la general."""
+    if salida is None:
+        return cmd("pw-metadata", "-d", app["nodo"], "target.object")
+    return cmd("pw-metadata", app["nodo"], "target.object", salida["serie"], "Spa:Id")
+
+
+# ---------------------------------------------------------------- servicio
+def pid_servicio():
+    """PID del servicio si de verdad es este script en modo servicio (no otro proceso que reusó el PID)."""
+    try:
+        pid = int(open(PIDF).read())
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().split(b"\0")
+    except (OSError, ValueError):
+        return None
+    yo = os.path.realpath(__file__)
+    if b"servicio" in args and any(os.path.realpath(a.decode(errors="ignore")) == yo for a in args if a):
+        return pid
+    return None
+
+
+def pedir():
+    pid = pid_servicio()
+    if pid:
+        try:
+            os.kill(pid, signal.SIGUSR1)
+            return
+        except OSError:
+            pass
+    subprocess.Popen([os.path.realpath(__file__), "servicio", "abrir"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def servicio(abrir=False):
+    # gtk4-layer-shell tiene que cargarse antes que libwayland: se vuelve a lanzar con LD_PRELOAD
+    lib = "/usr/lib/libgtk4-layer-shell.so"
+    if os.path.exists(lib) and lib not in os.environ.get("LD_PRELOAD", ""):
+        os.environ["LD_PRELOAD"] = (lib + " " + os.environ.get("LD_PRELOAD", "")).strip()
+        os.execv(sys.executable, [sys.executable, os.path.realpath(__file__)] + sys.argv[1:])
+
+    # uno solo: el candado se queda tomado mientras el servicio viva
+    import fcntl
+    candado = open(LOCK, "w")
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        for _ in range(50):
+            pid = pid_servicio()
+            if pid:
+                if abrir:
+                    os.kill(pid, signal.SIGUSR1)
+                break
+            time.sleep(0.05)
+        return
+    sin_nvidia.poner()
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)   # hasta que esté el manejador, la señal no debe matarlo
+
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell as Layer
+
+    css = Gtk.CssProvider()
+    css.load_from_path(os.path.join(HERE, "audio.css"))
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+    iconos = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+
+    def etiqueta(texto, *clases):
+        l = Gtk.Label(label=texto, xalign=0.0)
+        if {"nombre", "sub"} & set(clases):
+            l.set_ellipsize(3)   # Pango.EllipsizeMode.END
+            l.set_max_width_chars(30)
+        for c in clases:
+            l.add_css_class(c)
+        return l
+
+    def caja(vertical=True, esp=0, *clases):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=esp)
+        for c in clases:
+            b.add_css_class(c)
+        return b
+
+    def vaciar(b):
+        while (c := b.get_first_child()):
+            b.remove(c)
+
+    def boton(texto, clase, al_clic):
+        b = Gtk.Button(label=texto, valign=Gtk.Align.CENTER)
+        b.add_css_class(clase)
+        b.connect("clicked", lambda *_: al_clic())
+        return b
+
+    panel = {"win": None, "oyente": None}
+
+    def cerrar(*_):
+        win, panel["win"] = panel["win"], None
+        oyente, panel["oyente"] = panel["oyente"], None
+        if oyente:
+            oyente.terminate()   # su hilo lee el fin y lo recoge
+        if win:
+            win.destroy()
+
+    def alternar(*_):
+        # siempre devuelve True: es el manejador de la señal y GLib lo quitaría con False o con un error
+        try:
+            if panel["win"]:
+                cerrar()
+            else:
+                armar()
+        except Exception as e:
+            print(f"audio: no se pudo abrir el panel: {e}", file=sys.stderr)
+        return True
+
+    def armar():
+        win = panel["win"] = Gtk.ApplicationWindow(application=app)
+        win.add_css_class("audio")
+        Layer.init_for_window(win)
+        Layer.set_namespace(win, "code4u-audio")
+        Layer.set_layer(win, Layer.Layer.TOP)
+        # la capa cubre la pantalla (transparente) y la tarjeta va arriba a la derecha:
+        # un clic fuera de la tarjeta la cierra
+        for borde in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_anchor(win, borde, True)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.EXCLUSIVE)
+
+        tarjeta = caja(True, 12, "tarjeta")
+        tarjeta.set_halign(Gtk.Align.END)
+        tarjeta.set_valign(Gtk.Align.START)
+        tarjeta.set_margin_top(8)
+        tarjeta.set_margin_end(12)
+        win.set_child(tarjeta)
+        tarjeta.append(etiqueta("SONIDO", "titulo"))
+        aviso = etiqueta("", "aviso")
+        aviso.set_wrap(True)
+        aviso.set_max_width_chars(40)
+        aviso.set_visible(False)
+        tarjeta.append(aviso)
+
+        tarjeta.append(etiqueta("SALIDA GENERAL", "seccion"))
+        gen = caja(True, 4)
+        tarjeta.append(gen)
+        tarjeta.append(etiqueta("CADA APP", "seccion"))
+        apps = caja(True, 4)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(460)
+        scroll.set_child(apps)
+        tarjeta.append(scroll)
+
+        def avanzadas():
+            p = subprocess.Popen(["pavucontrol", "--tab=1"], start_new_session=True, env=entorno_limpio(),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            threading.Thread(target=p.wait, daemon=True).start()   # sin procesos zombi
+            cerrar()
+        tarjeta.append(boton("Opciones avanzadas", "secundario", avanzadas))
+
+        # visto: lo que está pintado; controles: {clave: función que pone volumen y silencio sin rehacer la fila}
+        # tocado: cuándo moviste un volumen por última vez (mientras, no se repinta bajo el mouse)
+        st = {"lectura": 0, "visto": None, "controles": {}, "abierta": None, "tocado": 0.0, "espera": 0, "e": None}
+
+        def avisar(texto):
+            aviso.set_text(texto)
+            aviso.set_visible(bool(texto))
+
+        def refrescar():
+            st["lectura"] += 1
+            turno = st["lectura"]
+
+            def hilo():
+                try:
+                    res = estado()
+                except Exception as ex:
+                    res = ex
+                GLib.idle_add(lambda: (leido(res), False)[1])
+
+            def leido(res):
+                if panel["win"] is win and turno == st["lectura"]:
+                    pintar(res)
+            threading.Thread(target=hilo, daemon=True).start()
+
+        def pronto(ms=80):
+            """Refresca dentro de un momento; varios avisos seguidos cuentan como uno."""
+            if st["espera"] or panel["win"] is not win:
+                return
+
+            def ya():
+                st["espera"] = 0
+                if panel["win"] is win:
+                    refrescar()
+                return False
+            st["espera"] = GLib.timeout_add(ms, ya)
+
+        def accion(fn):
+            def hilo():
+                try:
+                    ok, err = fn()
+                except Exception as ex:
+                    ok, err = False, str(ex)
+                GLib.idle_add(lambda: (fin(ok, err), False)[1])
+
+            def fin(ok, err):
+                if panel["win"] is win:
+                    avisar("" if ok else f"No se pudo cambiar: {err}")
+                    refrescar()
+            threading.Thread(target=hilo, daemon=True).start()
+
+        def control(clave, tipo, quien):
+            """Botón de silencio + barrita + porcentaje. tipo: sink o sink-input."""
+            f = caja(False, 8)
+            mudo = Gtk.Button(valign=Gtk.Align.CENTER)
+            mudo.add_css_class("mudo")
+            esc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+            esc.set_hexpand(True)
+            esc.set_draw_value(False)
+            num = etiqueta("", "num")
+            num.set_xalign(1.0)
+            for w in (mudo, esc, num):
+                f.append(w)
+            c = {"bloq": False, "mudo": False, "nuevo": None, "corriendo": False}
+
+            def poner(vol, callado):
+                c["bloq"], c["mudo"] = True, callado
+                esc.set_value(min(100, vol))
+                num.set_text(f"{vol}%")
+                mudo.set_label("󰝟" if callado else "󰕾")
+                mudo.set_tooltip_text("Volver a escuchar" if callado else "Silenciar")
+                (f.add_css_class if callado else f.remove_css_class)("callado")
+                c["bloq"] = False
+
+            def movido(*_):
+                if c["bloq"]:
+                    return
+                st["tocado"] = time.monotonic()
+                c["nuevo"] = round(esc.get_value())
+                num.set_text(f"{c['nuevo']}%")
+                if not c["corriendo"]:   # uno a la vez: al arrastrar solo se manda el último valor
+                    c["corriendo"] = True
+                    threading.Thread(target=enviar, daemon=True).start()
+
+            def enviar():
+                while (v := c["nuevo"]) is not None:
+                    c["nuevo"] = None
+                    if not cmd("pactl", f"set-{tipo}-volume", quien, f"{v}%")[0]:
+                        GLib.idle_add(lambda: (pronto(), False)[1])   # que se vea el volumen de verdad
+                GLib.idle_add(terminado)
+
+            def terminado():
+                c["corriendo"] = False
+                if c["nuevo"] is not None:   # se movió justo al terminar
+                    c["corriendo"] = True
+                    threading.Thread(target=enviar, daemon=True).start()
+                return False
+            esc.connect("value-changed", movido)
+            mudo.connect("clicked", lambda *_: accion(
+                lambda: cmd("pactl", f"set-{tipo}-mute", quien, "0" if c["mudo"] else "1")))
+            st["controles"][clave] = poner
+            return f
+
+        def pintar(e):
+            if isinstance(e, Exception):
+                avisar(f"No se pudo leer el sonido: {e}")
+                return
+            falta = 0.6 - (time.monotonic() - st["tocado"])
+            if falta > 0:   # estás moviendo un volumen
+                pronto(int(falta * 1000) + 20)
+                return
+            st["e"] = e
+            visto = (e["general"], st["abierta"], [(s["nombre"], s["serie"], s["texto"]) for s in e["salidas"]],
+                     [(a["id"], a["nombre"], a["titulo"], a["pausa"], a["elegida"]) for a in e["apps"]])
+            if visto != st["visto"]:
+                st["visto"] = visto
+                st["controles"].clear()
+                rehacer(e)
+            for s in e["salidas"]:
+                if ("s", s["nombre"]) in st["controles"]:
+                    st["controles"]["s", s["nombre"]](s["vol"], s["mudo"])
+            for a in e["apps"]:
+                st["controles"]["a", a["id"]](a["vol"], a["mudo"])
+
+        def rehacer(e):
+            altura = scroll.get_vadjustment().get_value()
+            vaciar(gen)
+            vaciar(apps)
+            for s in e["salidas"]:
+                activa = s["nombre"] == e["general"]
+                f = caja(True, 6, "fila")
+                arriba = caja(False, 10)
+                arriba.append(etiqueta(s["icono"], "icono-tipo"))
+                n = etiqueta(s["texto"], "nombre")
+                n.set_hexpand(True)
+                arriba.append(n)
+                f.append(arriba)
+                if activa:
+                    f.add_css_class("activa")
+                    f.append(control(("s", s["nombre"]), "sink", s["nombre"]))
+                else:
+                    arriba.append(boton("Usar", "secundario",
+                                        lambda s=s: accion(lambda: cmd("pactl", "set-default-sink", s["nombre"]))))
+                gen.append(f)
+            if not e["salidas"]:
+                gen.append(etiqueta("No hay ninguna salida de audio.", "vacio"))
+            for a in e["apps"]:
+                apps.append(fila_app(a, e))
+            if not e["apps"]:
+                apps.append(etiqueta("Nada está sonando. Las apps aparecen aquí\ncuando reproducen algo.", "vacio"))
+            if altura:
+                GLib.timeout_add(50, lambda: (panel["win"] is win and scroll.get_vadjustment().set_value(altura), False)[1])
+
+        def fila_app(a, e):
+            f = caja(True, 6, "fila")
+            arriba = caja(False, 10)
+            ico = next((i for i in a["iconos"] if i and iconos.has_icon(i)), "audio-x-generic-symbolic")
+            img = Gtk.Image(icon_name=ico, pixel_size=26)
+            arriba.append(img)
+            txt = caja(True, 0)
+            txt.set_hexpand(True)
+            txt.set_valign(Gtk.Align.CENTER)
+            txt.append(etiqueta(a["nombre"], "nombre"))
+            sub = " · ".join(x for x in ("En pausa" if a["pausa"] else "", a["titulo"]) if x)
+            if sub:
+                txt.append(etiqueta(sub, "sub"))
+            arriba.append(txt)
+            f.append(arriba)
+            f.append(control(("a", a["id"]), "sink-input", str(a["id"])))
+
+            # con una sola salida no hay nada que elegir
+            if len(e["salidas"]) > 1 or a["elegida"]:
+                sal = next((s for s in e["salidas"] if s["nombre"] == a["elegida"]), None)
+                abierta = st["abierta"] == a["id"]
+
+                def abrir_lista():
+                    st["abierta"] = None if abierta else a["id"]
+                    st["tocado"] = 0.0
+                    pintar(st["e"])
+                b = boton(f"{sal['icono']}  {sal['texto']}" if sal else "󰕾  La general", "elegir", abrir_lista)
+                b.set_tooltip_text("Elegir por dónde suena esta app")
+                b.get_child().set_ellipsize(3)
+                b.get_child().set_max_width_chars(18)
+                arriba.append(b)
+                if abierta:
+                    ops = caja(True, 2, "opciones")
+                    for s in [None] + e["salidas"]:
+                        def elegir(s=s):
+                            st["abierta"] = None
+                            accion(lambda: mandar(a, s))
+                        o = boton("󰕾  La general (sigue a la de arriba)" if s is None else f"{s['icono']}  {s['texto']}",
+                                  "opcion", elegir)
+                        o.get_child().set_xalign(0.0)
+                        o.get_child().set_ellipsize(3)
+                        if (s["nombre"] if s else None) == a["elegida"]:
+                            o.add_css_class("elegida")
+                        ops.append(o)
+                    f.append(ops)
+            return f
+
+        def escuchar():
+            """pactl avisa cuando una app empieza a sonar, cambia un volumen o se conecta una salida."""
+            try:
+                p = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     env={**entorno_limpio(), "LC_ALL": "C"})
+            except OSError:
+                return
+            panel["oyente"] = p
+
+            def hilo():
+                for l in p.stdout:
+                    if re.search(rb"on (sink|sink-input|server|card)\b", l):
+                        GLib.idle_add(lambda: (pronto(), False)[1])
+                p.wait()
+                GLib.idle_add(otra_vez)
+
+            def otra_vez():
+                """PipeWire se reinició con el panel abierto: volver a escuchar."""
+                if panel["win"] is win and panel["oyente"] is p:
+                    GLib.timeout_add(1500, lambda: (panel["win"] is win and (escuchar(), pronto()), False)[1])
+                return False
+            threading.Thread(target=hilo, daemon=True).start()
+
+        tecla = Gtk.EventControllerKey()
+        tecla.connect("key-pressed", lambda c, k, *_: (cerrar(), True)[1] if k == Gdk.KEY_Escape else False)
+        win.add_controller(tecla)
+        clic = Gtk.GestureClick()
+
+        def clic_fuera(g, _n, x, y):
+            w = win.pick(x, y, Gtk.PickFlags.DEFAULT)
+            while w and w is not tarjeta:
+                w = w.get_parent()
+            if w is None:
+                cerrar()
+        clic.connect("pressed", clic_fuera)
+        win.add_controller(clic)
+
+        escuchar()
+        win.present()
+        sin_nvidia.quitar()
+        refrescar()
+
+    app = Gtk.Application(application_id=None)
+    listo = {"ya": False}
+
+    def activar(app):
+        if listo["ya"]:
+            return
+        listo["ya"] = True
+        app.hold()   # sigue vivo aunque el panel esté cerrado
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, alternar)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (cerrar(), app.quit(), False)[2])
+        # el PID se publica hasta ahora, cuando ya responde a la señal
+        with open(PIDF, "w") as f:
+            f.write(str(os.getpid()))
+        if abrir:
+            alternar()
+    app.connect("activate", activar)
+    try:
+        app.run([])
+    finally:
+        try:
+            if int(open(PIDF).read()) == os.getpid():
+                os.remove(PIDF)
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "servicio":
+        servicio(abrir=len(sys.argv) > 2 and sys.argv[2] == "abrir")
+    else:
+        pedir()

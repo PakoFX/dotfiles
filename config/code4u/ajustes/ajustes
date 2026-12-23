@@ -2,16 +2,19 @@
 # Ajustes del sistema (CODE4U). Una sección por tema; cada opción dice qué cambia.
 #   ajustes            → abre la app (si ya está abierta, la trae al frente)
 #   ajustes <sección>  → abre directo en una sección: red, bluetooth, sonido, pantalla, apariencia,
-#                        entrada, puntero, energia, avisos, fecha, atajos, sistema
+#                        entrada, teclas, puntero, energia, avisos, fecha, atajos, sistema
 # Dónde se guarda cada cosa:
 #   teclado/mouse/touchpad → ~/.local/state/code4u/entrada (lo lee hyprland.lua)
 #   puntero del mouse      → puntero/puntero
+#   teclas especiales y Fn → teclas/teclas (lo lee hyprland.lua)
 #   luz nocturna           → ~/.config/hypr/hyprsunset.conf
 #   tiempos de inactividad → ~/.config/hypr/hypridle.conf
 #   tamaño de la barra     → barra/tamano
 #   transparencia          → wall/vidrio      ·  reloj 12/24 h → reloj formato
 # Colores en ajustes.css (plantilla en ~/dotfiles/.plantillas-tema).
-import functools, importlib.machinery, importlib.util, json, os, re, shlex, subprocess, sys, threading
+import atexit, functools, importlib.machinery, importlib.util, json, os, re, shlex, subprocess, sys, threading
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import sin_nvidia
 
 # Un solo cambio de configuración a la vez (si mueves rápido un control, los hilos no se pisan
 # ni arrancan dos hypridle/hyprsunset).
@@ -127,8 +130,13 @@ def guardar_entrada(e):
 
 # ---------- puntero (la lógica vive en puntero/puntero, un script sin extensión .py)
 def cargar_puntero():
-    cargador = importlib.machinery.SourceFileLoader("puntero", os.path.join(CODE4U, "puntero/puntero"))
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("puntero", cargador))
+    return cargar_script("puntero")
+
+
+def cargar_script(nombre):
+    """Carga code4u/<nombre>/<nombre> como módulo (scripts sin extensión .py)."""
+    cargador = importlib.machinery.SourceFileLoader(nombre, os.path.join(CODE4U, nombre, nombre))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(nombre, cargador))
     antes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
         cargador.exec_module(mod)
@@ -443,6 +451,7 @@ SECCIONES = [
     ("pantalla", "󰃟", "Pantalla", "Brillo, luz nocturna (pantalla más cálida en la noche) y monitores."),
     ("apariencia", "󰏘", "Apariencia", "Fondo de pantalla, colores, transparencia de ventanas y tema de las apps."),
     ("entrada", "󰌌", "Teclado y mouse", "Qué tan rápido repiten las teclas, velocidad del mouse y gestos del touchpad."),
+    ("teclas", "󰌓", "Teclas especiales", "Qué hacen los botones extra de tu teclado (OMEN, Copilot, calculadora…) y cómo funcionan F1–F12."),
     ("puntero", "󰇀", "Puntero", "Cómo se ve el puntero del mouse: color, tamaño y cada figura (flecha, mano, texto, precisión…)."),
     ("energia", "󰁹", "Energía y batería", "Modo de rendimiento, batería y qué pasa cuando no usas la compu."),
     ("avisos", "󰂚", "Notificaciones", "No molestar y los sonidos de la interfaz."),
@@ -452,8 +461,32 @@ SECCIONES = [
 ]
 
 
+# ---------- teclas especiales: lo que se le puede poner a un botón
+MODO_SIG = ("case $(powerprofilesctl get) in balanced) p=performance n=MAX;; performance) p=power-saver n=ECO;; "
+            "*) p=balanced n=BAL;; esac; powerprofilesctl set $p && notify-send -a OSD MODO $n")
+ACCIONES = [
+    ("No hacer nada", ""),
+    ("Buscar y abrir apps", "pkill -x rofi || rofi -show drun"),
+    ("Cambiar MODO: BAL → MAX → ECO", MODO_SIG),
+    ("Ventiladores: AUTO → SILENCIO → MAX", "~/.config/code4u/fan toggle"),
+    ("Mezclador de sonido", "~/.config/code4u/audio/audio"),
+    ("Ajustes", "~/.config/code4u/ajustes/ajustes"),
+    ("Terminal", "kitty"),
+    ("Monitor del sistema", "kitty -e btop"),
+    ("Captura de una zona", "~/.config/code4u/shot region"),
+    ("Grabar pantalla (otra vez = detener)", "~/.config/code4u/grabar"),
+    ("Micrófono sí / no", "~/.config/code4u/osd mic mute"),
+    ("Silenciar", "~/.config/code4u/osd vol mute"),
+    ("Play / pausa", "playerctl play-pause"),
+    ("Luz nocturna sí / no", "~/.config/code4u/luz"),
+    ("Fondos de pantalla", "~/.config/code4u/wall/pick"),
+    ("Bloquear", "pidof hyprlock || hyprlock"),
+]
+
+
 # ---------------------------------------------------------------- ventana
 def main():
+    sin_nvidia.poner()
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
@@ -986,6 +1019,352 @@ def main():
             self.dwt.set_active(e["disable_while_typing"])
             self.bloqueo = False
 
+    class Teclas(Pagina):
+        MODS = {"Super_L": "SUPER", "Super_R": "SUPER", "Shift_L": "SHIFT", "Shift_R": "SHIFT",
+                "Control_L": "CTRL", "Control_R": "CTRL", "Alt_L": "ALT", "Alt_R": "ALT", "Meta_L": "ALT"}
+
+        def __init__(self, *a):
+            super().__init__(*a)
+            self.t = cargar_script("teclas")
+            self.d = {"teclas": [], "invertir": False, "pares": {}}
+            self.sin_guardar = 0   # cambios que aún no llegan al archivo: mientras, manda lo que está en memoria
+            self.apps = sorted(((i.get_display_name(), i.get_id()) for i in Gio.AppInfo.get_all()
+                                if i.should_show() and i.get_id()), key=lambda x: x[0].lower())
+            self.nuevas = caja(True, 18)
+            self.contenido.append(self.nuevas)
+            self.contenido.append(etiqueta("TUS BOTONES", "grupo-titulo"))
+            self.botones = caja(True, 0, "grupo")
+            self.contenido.append(self.botones)
+            self.contenido.append(boton("Agregar un botón", self.agregar, "primario"))
+            self.aviso = self.nota("")
+            self.aviso.set_visible(False)
+
+            g = self.grupo("F1 a F12")
+            self.fn, self.p_fn = self.opciones(["De fábrica", "Al revés"], self.cambiar_fn)
+            self.fila(g, "Al presionarlas solas (sin Fn)", "Si hoy F6 sola baja el volumen, «Al revés» hace que mande F6 y "
+                      "que Fn + F6 baje el volumen. Y si hoy manda F6, al contrario.", self.fn)
+            self.detectar_btn = boton("Detectar", self.detectar_fn)
+            self.fila(g, "Funciones de tu teclado", "Cada marca las pone en teclas distintas: preséntaselas una vez y listo.",
+                      self.detectar_btn)
+            self.pares = caja(True, 0, "grupo")
+            self.contenido.append(self.pares)
+            self.nota("Solo cambia volumen, micrófono, brillo y música; las demás se quedan de fábrica. ALT + F4 y otras "
+                      "combinaciones siguen igual. En una laptop, un teclado externo no se modifica.")
+
+        def avisar(self, texto):
+            self.aviso.set_text(texto)
+            self.aviso.set_visible(bool(texto))
+
+        def guardar(self, repintar=True):
+            d = {"teclas": [dict(t) for t in self.d["teclas"]], "invertir": self.d["invertir"], "pares": dict(self.d["pares"])}
+
+            self.sin_guardar += 1
+
+            def hacer():
+                try:
+                    bien = self.t.guardar(d)
+                except (OSError, subprocess.TimeoutExpired):
+                    bien = False
+                GLib.idle_add(fin, bien)
+
+            def fin(bien):
+                self.sin_guardar -= 1
+                if not bien:
+                    self.avisar("No se pudo guardar el cambio.")
+                return False
+            trabajo(hacer)   # en orden, uno tras otro
+            if repintar:
+                self.pintar()
+
+        def mostrar(self):
+            if not self.sin_guardar:
+                self.d = self.t.leer()
+            self.pintar()
+            self.cargar(self.t.desconocidas, self.pintar_nuevas)
+
+        # ---------- botones
+        def bonito(self, combo):
+            """XF86Launch2 → «Botón especial 2»"""
+            tecla = combo.split(" + ")[-1]
+            if tecla in self.t.MULTI:
+                return self.t.MULTI[tecla]
+            if combo in ("SUPER + SHIFT + XF86TouchpadOff", "SUPER + SHIFT + F23", "SUPER + SHIFT + XF86Assistant"):
+                return "Copilot"
+            n = tecla.removeprefix("XF86")
+            m = re.fullmatch(r"Launch(\w)", n)
+            return f"Botón especial {m.group(1)}" if m else {"Calculator": "Calculadora", "Print": "Impr Pant"}.get(n, n)
+
+        def pintar_nuevas(self, codigos):
+            vaciar(self.nuevas)
+            if not codigos:
+                return
+            self.nuevas.append(etiqueta("DETECTADAS SIN USAR", "grupo-titulo"))
+            g = caja(True, 0, "grupo")
+            self.nuevas.append(g)
+            for c in codigos:
+                self.fila(g, f"Tecla sin nombre (0x{c})", "La presionaste, pero Linux no la reconoce. Actívala una vez "
+                          "(pide tu contraseña) y luego elige qué hace.",
+                          boton("Activar", lambda c=c: self.activar(c), "primario"))
+
+        def activar(self, codigo):
+            self.avisar("")
+
+            def hacer():
+                return subprocess.run(["pkexec", "/usr/bin/python3", "-I", os.path.realpath(self.t.__file__), "activar", codigo],
+                                      capture_output=True, text=True, timeout=300)
+
+            def listo(r):
+                if isinstance(r, Exception) or r.returncode not in (0, 126):
+                    self.avisar("No se pudo activar: " + (str(r) if isinstance(r, Exception) else r.stderr.strip()[-200:]))
+                elif r.returncode == 0:   # 126 = cancelaste la contraseña
+                    self.mostrar()
+                    self.agregar("Lista. Presiónala otra vez para guardarla.")
+            en_hilo(hacer, listo)
+
+        def pintar(self):
+            self.p_fn(1 if self.d["invertir"] else 0)
+            vaciar(self.botones)
+            if not self.d["teclas"]:
+                self.botones.append(etiqueta("Todavía no hay ninguno. Agrega uno y presiona el botón de tu teclado.", "vacio"))
+            for t in self.d["teclas"]:
+                self.botones.append(self.fila_boton(t))
+            vaciar(self.pares)
+            self.pares.set_visible(bool(self.d["pares"]))
+            for i in range(1, 13):
+                k = f"F{i}"
+                if k in self.d["pares"]:
+                    self.fila(self.pares, k, None, etiqueta(self.t.MULTI.get(self.d["pares"][k], self.d["pares"][k]), "valor"))
+
+        def fila_boton(self, t):
+            etq = [a for a, _ in ACCIONES] + ["Abrir una app…", "Comando propio…"]
+            n = len(ACCIONES)
+            f = caja(True, 10, "fila")
+            arriba = caja(False, 12)
+            nombre = Gtk.Entry(text=t["nombre"], hexpand=True, tooltip_text="Ponle el nombre que quieras")
+            pend = {"id": 0}
+
+            def renombrar(*_):
+                t["nombre"] = nombre.get_text().strip() or self.bonito(t["combo"])
+                if pend["id"]:
+                    GLib.source_remove(pend["id"])
+                else:
+                    self.sin_guardar += 1
+
+                def ya():
+                    pend["id"] = 0
+                    self.sin_guardar -= 1
+                    self.guardar(repintar=False)
+                    return False
+                pend["id"] = GLib.timeout_add(700, ya)
+            nombre.connect("changed", renombrar)
+            arriba.append(nombre)
+            arriba.append(etiqueta(t["combo"].replace("XF86", ""), "tecla"))
+
+            def quitar():
+                self.d["teclas"].remove(t)
+                self.guardar()
+            arriba.append(boton("Quitar", quitar))
+            f.append(arriba)
+
+            abajo = caja(False, 12)
+            dd = Gtk.DropDown.new_from_strings(etq)
+            dd.set_hexpand(True)
+            if t["tipo"] == "app":
+                sel = n
+            else:
+                sel = next((i for i, (_, c) in enumerate(ACCIONES) if c == t["cmd"] and t["tipo"] == "accion"), n + 1)
+            dd.set_selected(sel)
+
+            def cambio(w, _p):
+                i = w.get_selected()
+                if i < n:
+                    t["cmd"], t["tipo"] = ACCIONES[i][1], "accion"
+                else:
+                    t["cmd"], t["tipo"] = "", "app" if i == n else "propio"
+                self.guardar(repintar=False)
+                GLib.idle_add(lambda: (self.pintar(), False)[1])   # no rehacer la lista mientras se cierra
+            dd.connect("notify::selected", cambio)
+            abajo.append(dd)
+            if t["tipo"] == "app":
+                ap = Gtk.DropDown.new_from_strings(["Elige la app…"] + [a for a, _ in self.apps])
+                ap.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+                ap.set_enable_search(True)
+                ap.set_hexpand(True)
+                if hasattr(ap, "set_search_match_mode"):
+                    ap.set_search_match_mode(Gtk.StringFilterMatchMode.SUBSTRING)
+                ordenes = [""] + ["gtk-launch " + shlex.quote(i) for _, i in self.apps]
+                ap.set_selected(ordenes.index(t["cmd"]) if t["cmd"] in ordenes else 0)
+
+                def app_elegida(w, _p):
+                    t["cmd"] = ordenes[w.get_selected()]
+                    self.guardar(repintar=False)
+                ap.connect("notify::selected", app_elegida)
+                abajo.append(ap)
+            elif sel == n + 1:
+                orden = Gtk.Entry(text=t["cmd"], hexpand=True, placeholder_text="Comando y luego Enter")
+
+                def poner(*_):
+                    if orden.get_text().strip() != t["cmd"]:
+                        t["cmd"] = orden.get_text().strip()
+                        self.guardar(repintar=False)
+                orden.connect("activate", poner)
+                foco = Gtk.EventControllerFocus()
+                foco.connect("leave", poner)
+                orden.add_controller(foco)
+                abajo.append(orden)
+            f.append(abajo)
+            return f
+
+        # ---------- detectar presionando
+        def capturar(self, titulo, texto, al_detectar, saltar=None):
+            """Ventana que espera una tecla. al_detectar(combo, codigo) regresa un texto para seguir esperando
+            o None para cerrar; codigo viene si Linux no reconoce la tecla."""
+            v = Gtk.Window(title=titulo, transient_for=self.raiz.get_root(), modal=True,
+                           destroy_with_parent=True, resizable=False)
+            v.add_css_class("ajustes")
+            c = caja(True, 14, "pagina")
+            c.append(etiqueta(titulo, "fila-titulo"))
+            msg = etiqueta(texto, "fila-desc", envolver=True)
+            msg.set_size_request(380, -1)
+            msg.set_max_width_chars(52)
+            c.append(msg)
+            pie = caja(False, 10)
+            pie.set_halign(Gtk.Align.END)
+            if saltar:
+                pie.append(boton("Saltar", lambda: saltar(v, msg)))
+            pie.append(boton("Cancelar", lambda: v.close()))
+            for b in list(pie):
+                b.set_focusable(False)   # que Enter o Espacio no los presionen
+            c.append(pie)
+            v.set_child(c)
+            mods = []
+
+            def recibir(combo, codigo=None):
+                r = al_detectar(combo, codigo)
+                if r is None:
+                    v.close()
+                else:
+                    msg.set_text(r)
+
+            def presionada(_c, kv, kc, _st):
+                n = Gdk.keyval_name(kv) or ""
+                if n in self.MODS:
+                    if self.MODS[n] not in mods:
+                        mods.append(self.MODS[n])
+                    return True
+                if n == "Escape" and not mods:
+                    v.close()
+                    return True
+                if 0x10080000 <= kv <= 0x1008ffff or 0x10081000 <= kv <= 0x10081fff:
+                    # teclas multimedia: Hyprland las llama XF86…; si no tienen nombre, por número
+                    n = f"code:{kc}" if n.startswith("0x") or not n else "XF86" + n.removeprefix("XF86")
+                orden = [m for m in ("SUPER", "CTRL", "ALT", "SHIFT") if m in mods]
+                recibir(" + ".join(orden + [n]))
+                return True
+
+            def soltada(_c, kv, _kc, _st):
+                m = self.MODS.get(Gdk.keyval_name(kv) or "")
+                if m in mods:
+                    mods.remove(m)
+            tc = Gtk.EventControllerKey()
+            tc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            tc.connect("key-pressed", presionada)
+            tc.connect("key-released", soltada)
+            v.add_controller(tc)
+
+            # las que Linux no reconoce no llegan a la ventana: solo salen en el registro del kernel
+            try:
+                reg = subprocess.Popen(["journalctl", "-k", "-f", "-n", "0", "-o", "cat"], stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, text=True)
+            except OSError:
+                reg = None
+
+            def oir():
+                for l in reg.stdout:
+                    m = self.t.DESCONOCIDA.search(l)
+                    if m:
+                        GLib.idle_add(lambda x=m.group(1): (recibir(None, x) if v.get_visible() else None, False)[1])
+                reg.wait()
+            if reg:
+                threading.Thread(target=oir, daemon=True).start()
+
+            def cerrar(*_):
+                if reg:
+                    reg.terminate()
+                    atexit.unregister(cerrar)
+                return False
+            v.connect("close-request", cerrar)
+            v.connect("unmap", cerrar)
+            atexit.register(cerrar)   # si se cierra Ajustes con esta ventana abierta
+            v.present()
+            # que los atajos de Hyprland no se coman la tecla mientras se detecta
+            v.get_surface().inhibit_system_shortcuts(None)
+
+        def agregar(self, texto=None):
+            self.avisar("")
+
+            def detectada(combo, codigo):
+                if codigo:
+                    if codigo in self.t.activadas():
+                        return "Esa tecla ya está activada, pero falta reiniciar la compu para usarla."
+                    self.pintar_nuevas([codigo])
+                    self.activar(codigo)
+                    return None
+                tecla = combo.split(" + ")[-1]
+                especial = (tecla.startswith(("XF86", "code:")) or re.fullmatch(r"F(1[3-9]|2\d|3[0-5])", tecla)
+                            or tecla in ("Print", "Pause", "Scroll_Lock", "Menu", "Help", "Cancel"))
+                if not especial:
+                    return (f"Esa es una tecla normal ({combo}). Presiona el botón especial; si no pasa nada, ese botón lo "
+                            "controla el teclado por dentro y no se puede cambiar.")
+                if any(t["combo"] == combo for t in self.d["teclas"]):
+                    return "Ese botón ya está en tu lista. Presiona otro o cancela."
+                self.d["teclas"].append({"combo": combo, "cmd": "", "nombre": self.bonito(combo), "tipo": "accion"})
+                self.guardar()
+                return None
+            self.capturar("Presiona el botón", texto or "Presiona el botón especial de tu teclado (OMEN, Copilot, "
+                          "calculadora…) y se detecta solo.", detectada)
+
+        # ---------- F1 a F12
+        def cambiar_fn(self, i):
+            self.d["invertir"] = i == 1
+            self.guardar()
+            if i == 1 and not self.d["pares"]:
+                self.detectar_fn()
+
+        def detectar_fn(self):
+            st = {"i": 1}
+            pares = {}
+
+            def pide():
+                return (f"F{st['i']} de 12 · Presiona F{st['i']} para que haga su dibujito (volumen, brillo…). Si sola no lo "
+                        "hace, presiónala con Fn. Si no tiene o hace otra cosa, dale Saltar.")
+
+            def sigue():
+                st["i"] += 1
+                if st["i"] <= 12:
+                    return pide()
+                self.d["pares"] = pares
+                self.guardar()
+                return None
+
+            def detectada(combo, codigo):
+                if combo in self.t.MULTI:
+                    if combo in pares.values():
+                        return "Esa función ya la usaste en otra. " + pide()
+                    pares[f"F{st['i']}"] = combo
+                    return sigue()
+                if combo == f"F{st['i']}":
+                    return f"Llegó como F{st['i']} normal: ahora presiónala junto con Fn, o dale Saltar."
+                return "Esa función no se puede invertir. " + pide()
+
+            def saltar(v, msg):
+                r = sigue()
+                if r is None:
+                    v.close()
+                else:
+                    msg.set_text(r)
+            self.capturar("Detectar F1 a F12", pide(), detectada, saltar)
+
     class Puntero(Pagina):
         """Los cambios van por trabajo() (en orden); mientras haya uno en curso no se vuelve a leer el estado."""
 
@@ -1324,7 +1703,7 @@ def main():
             g = self.grupo("Reloj")
             self.fmt, self.p_fmt = self.opciones(["12 h", "24 h"], lambda i: trabajo(lambda: cmd(
                 os.path.join(CODE4U, "reloj/reloj"), "formato", "12" if i == 0 else "24")))
-            self.fila(g, "Formato de la hora", "12 h = 3:00 p. m.  ·  24 h = 15:00. En el calendario y las alarmas. También con clic derecho en la hora "
+            self.fila(g, "Formato de la hora", "12 h = 3:00 p. m.  ·  24 h = 15:00. También con clic derecho en la hora "
                       "de la barra.", self.fmt)
             g = self.grupo("Zona horaria")
             self.zonas = [z for z in cmd("timedatectl", "list-timezones").splitlines() if z]
@@ -1385,8 +1764,8 @@ def main():
             self.info = caja(True, 0, "grupo")
             self.contenido.append(self.info)
             g = self.grupo("Herramientas")
-            self.fila(g, "Actualizar el sistema", "Instala las actualizaciones de Arch y de AUR. "
-                      "Te pedirá tu contraseña.",
+            self.fila(g, "Actualizar el sistema", "Instala las actualizaciones de Arch y de AUR. Antes se hace un "
+                      "respaldo automático. Te pedirá tu contraseña.",
                       boton("Actualizar", lambda: en_terminal("yay -Syu"), "primario"))
             self.fila(g, "Respaldos (Timeshift)", "Regresar el sistema a como estaba otro día si algo se rompe. "
                       "No incluye tus archivos personales.", boton("Abrir", lambda: lanzar("timeshift-launcher")))
@@ -1407,7 +1786,7 @@ def main():
             self.cargar(info_sistema, pintar)
 
     CLASES = {"red": Red, "bluetooth": Bluetooth, "sonido": Sonido, "pantalla": Pantalla, "apariencia": Apariencia,
-              "entrada": Entrada, "puntero": Puntero, "energia": Energia, "avisos": Avisos, "fecha": Fecha, "atajos": Atajos,
+              "entrada": Entrada, "teclas": Teclas, "puntero": Puntero, "energia": Energia, "avisos": Avisos, "fecha": Fecha, "atajos": Atajos,
               "sistema": Sistema}
 
     # ============================================================ armado
@@ -1505,6 +1884,7 @@ def main():
         primera = next((f for f in filas if f.ident == inicial), filas[0])
         menu.select_row(primera)
         win.present()
+        sin_nvidia.quitar()
 
     app = Gtk.Application(application_id="org.code4u.ajustes")
     app.connect("activate", armar)

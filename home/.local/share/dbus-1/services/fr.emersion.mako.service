@@ -3,4 +3,4 @@
 # Este archivo tapa el de /usr/share y abre swaync en su lugar.
 [D-BUS Service]
 Name=org.freedesktop.Notifications
-Exec=/usr/bin/swaync
+Exec=/bin/sh -c 'exec "$HOME/.config/code4u/avisos"'

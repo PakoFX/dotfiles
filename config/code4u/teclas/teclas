@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+# Teclas especiales (Ajustes → Teclas especiales): OMEN, Copilot, multimedia… y el modo Fn de F1–F12.
+#   teclas                 → lista lo que hay guardado
+#   teclas activar <hex>   → (como root, lo llama Ajustes con pkexec) le da nombre a una tecla que Linux no
+#                            reconoce; el código sale en el registro del kernel («Unknown key pressed … code 0xab»)
+# Guarda ~/.local/state/code4u/teclas y hyprland.lua lo lee. Una cosa por línea, separada con tabulador:
+#   tecla  <combinación>  <comando>  <nombre>  <tipo>    comando vacío = no hace nada
+#   fn     invertir                                      F1–F12 al revés de como vienen de fábrica
+#   par    F6  XF86AudioLowerVolume                      qué función multimedia comparte esa F
+import fcntl, glob, os, re, subprocess, sys
+
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "code4u")
+ARCHIVO = os.path.join(STATE, "teclas")
+HWDB = "/etc/udev/hwdb.d/90-code4u-teclas.hwdb"
+# nombres libres para teclas sin reconocer (hyprland las ve como XF86Launch…)
+LIBRES = ["prog2", "prog1", "prog3", "prog4", "f14", "f15", "f16", "f17", "f18"]
+DESCONOCIDA = re.compile(r"atkbd .*Unknown key pressed .*code 0x([0-9a-f]{2}) ")
+
+# funciones multimedia que sabe hacer hyprland.lua (tabla MULTI): solo esas se pueden invertir con una F
+MULTI = {
+    "XF86AudioMute": "Silenciar", "XF86AudioLowerVolume": "Bajar volumen", "XF86AudioRaiseVolume": "Subir volumen",
+    "XF86AudioMicMute": "Micrófono sí / no", "XF86MonBrightnessDown": "Bajar brillo",
+    "XF86MonBrightnessUp": "Subir brillo", "XF86AudioPlay": "Play / pausa", "XF86AudioPause": "Pausa",
+    "XF86AudioNext": "Siguiente canción", "XF86AudioPrev": "Canción anterior",
+}
+
+
+def limpio(t):
+    return re.sub(r"[\t\r\n]+", " ", t).strip()
+
+
+def leer():
+    d = {"teclas": [], "invertir": False, "pares": {}}
+    try:
+        lineas = open(ARCHIVO, encoding="utf-8").read().split("\n")
+    except OSError:
+        return d
+    for l in lineas:
+        p = l.split("\t")
+        if p[0] == "tecla" and len(p) >= 4 and p[1]:
+            d["teclas"].append({"combo": p[1], "cmd": p[2], "nombre": p[3], "tipo": p[4] if len(p) > 4 else "propio"})
+        elif p[0] == "fn" and len(p) > 1:
+            d["invertir"] = p[1] == "invertir"
+        elif p[0] == "par" and len(p) > 2 and re.fullmatch(r"F([1-9]|1[0-2])", p[1]):
+            d["pares"][p[1]] = p[2]
+    return d
+
+
+def guardar(d):
+    """Guarda y recarga Hyprland para que los cambios sirvan al instante."""
+    os.makedirs(STATE, exist_ok=True)
+    tmp = f"{ARCHIVO}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        for t in d["teclas"]:
+            f.write("\t".join(["tecla"] + [limpio(t[k]) for k in ("combo", "cmd", "nombre", "tipo")]) + "\n")
+        f.write(f"fn\t{'invertir' if d['invertir'] else 'fabrica'}\n")
+        for k, v in d["pares"].items():
+            f.write(f"par\t{k}\t{limpio(v)}\n")
+    os.replace(tmp, ARCHIVO)
+    return subprocess.run(["hyprctl", "reload"], capture_output=True, timeout=10).returncode == 0
+
+
+def activadas():
+    """{código: nombre} de las teclas que ya se activaron."""
+    try:
+        return dict(re.findall(r"^ KEYBOARD_KEY_([0-9a-f]{2})=(\w+)", open(HWDB).read(), re.M))
+    except OSError:
+        return {}
+
+
+def desconocidas():
+    """Códigos de teclas presionadas desde que se prendió la compu que Linux no reconoce (sin las ya activadas)."""
+    try:
+        r = subprocess.run(["journalctl", "-k", "-b", "-o", "cat", "--no-pager", "-g", "Unknown key pressed"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    vistas = dict.fromkeys(m.group(1) for m in map(DESCONOCIDA.search, r.stdout.splitlines()) if m)
+    ya = activadas()
+    return [c for c in vistas if c not in ya]
+
+
+def activar(codigo):
+    if not re.fullmatch(r"[0-9a-f]{2}", codigo):
+        sys.exit("código inválido")
+    if os.geteuid() != 0:
+        sys.exit("necesita permisos de administrador")
+    candado = open("/run/code4u-teclas.lock", "w")   # una activación a la vez
+    fcntl.flock(candado, fcntl.LOCK_EX)
+    eventos = glob.glob("/sys/bus/serio/drivers/atkbd/serio*/input/input*/event*")
+    if not eventos:   # sin esto, udevadm trigger se aplicaría a todo el sistema
+        sys.exit("no se encontró el teclado interno")
+    mapa = activadas()
+    if codigo not in mapa:
+        libre = next((n for n in LIBRES if n not in mapa.values()), None)
+        if not libre:
+            sys.exit("ya no quedan nombres libres")
+        mapa[codigo] = libre
+    # solo para este modelo de computadora
+    m = re.search(r":svn([^:]*):pn([^:]*):", open("/sys/class/dmi/id/modalias").read())
+    if not m:
+        sys.exit("no se pudo leer el modelo de la computadora")
+    svn, pn = (re.sub(r"[^\w .,()+#/-]", "?", x) for x in m.groups())   # sin comodines raros
+    os.makedirs(os.path.dirname(HWDB), exist_ok=True)
+    with open(HWDB + ".tmp", "w") as f:
+        f.write("# Teclas activadas desde Ajustes → Teclas especiales (code4u/teclas/teclas)\n"
+                f"evdev:atkbd:dmi:*:svn{svn}:pn{pn}:*\n" + "".join(f" KEYBOARD_KEY_{c}={n}\n" for c, n in mapa.items()))
+    os.chmod(HWDB + ".tmp", 0o644)
+    antes = open(HWDB).read() if os.path.exists(HWDB) else None
+    os.replace(HWDB + ".tmp", HWDB)
+    if subprocess.run(["/usr/bin/systemd-hwdb", "update"]).returncode:
+        if antes is None:   # se deja como estaba, para poder intentarlo otra vez
+            os.remove(HWDB)
+        else:
+            with open(HWDB, "w") as f:
+                f.write(antes)
+        sys.exit("systemd-hwdb no pudo aplicar el cambio")
+    subprocess.run(["/usr/bin/udevadm", "trigger", "--action=change", "--settle", *eventos], check=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["activar"] and len(sys.argv) == 3:
+        activar(sys.argv[2])
+    elif len(sys.argv) == 1:
+        d = leer()
+        for t in d["teclas"]:
+            print(f"{t['nombre']} ({t['combo']}): {t['cmd'] or 'nada'}")
+        print("F1–F12:", "al revés de fábrica" if d["invertir"] else "como vienen de fábrica", d["pares"] or "")
+        print("Sin reconocer:", ", ".join(desconocidas()) or "ninguna")
+    else:
+        sys.exit("uso: teclas [activar <hex>]")

@@ -11,6 +11,8 @@
 # Las alarmas viven en ~/.local/state/code4u/alarmas.json.
 import datetime as dt, json, os, signal, subprocess, sys, threading, time, uuid
 import contextlib, fcntl
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import sin_nvidia
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -324,6 +326,7 @@ def servicio(primero=None):
     signal.signal(signal.SIGUSR1, signal.SIG_IGN)
     signal.signal(signal.SIGUSR2, signal.SIG_IGN)
 
+    sin_nvidia.poner()
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
@@ -400,6 +403,7 @@ def servicio(primero=None):
         clic.connect("pressed", clic_fuera)
         win.add_controller(clic)
         win.present()
+        sin_nvidia.quitar()
         return win
 
     # ---------- calendario

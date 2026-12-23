@@ -3,12 +3,23 @@
 #   luz           → alterna a mano: cálida ↔ normal (hasta el siguiente cambio de horario)
 pgrep -x hyprsunset >/dev/null || { hyprsunset >/dev/null 2>&1 & sleep 0.5; }
 F="${XDG_RUNTIME_DIR:-/tmp}/code4u-luz"
+# horario y temperatura de ~/.config/hypr/hyprsunset.conf (se cambian en Ajustes → Pantalla)
+C="$HOME/.config/hypr/hyprsunset.conf"
+ini=$(awk '/time *=/{t=$3} /temperature/{split(t,a,":"); print a[1]+0; exit}' "$C" 2>/dev/null); ini=${ini:-20}
+fin=$(awk '/time *=/{t=$3} /identity/{split(t,a,":"); print a[1]+0; exit}' "$C" 2>/dev/null); fin=${fin:-7}
+temp=$(awk '/temperature/{print $3; exit}' "$C" 2>/dev/null); temp=${temp:-4200}
 h=$(date +%-H)
-if [ -f "$F" ]; then ahora=$(cat "$F"); elif [ "$h" -ge 20 ] || [ "$h" -lt 7 ]; then ahora=on; else ahora=off; fi
+if [ "$ini" -gt "$fin" ]; then noche=$([ "$h" -ge "$ini" ] || [ "$h" -lt "$fin" ] && echo on || echo off)
+else noche=$([ "$h" -ge "$ini" ] && [ "$h" -lt "$fin" ] && echo on || echo off); fi
+# estado real de la pantalla: sin filtro (identity) = apagada
+case "$(hyprctl hyprsunset identity get 2>/dev/null)" in
+  true) ahora=off ;; false) ahora=on ;;
+  *) if [ -f "$F" ]; then ahora=$(cat "$F"); else ahora=$noche; fi ;;
+esac
 if [ "$ahora" = on ]; then
   hyprctl hyprsunset identity >/dev/null; echo off > "$F"
   notify-send -a "LUZ NOCTURNA" -t 1500 "Luz nocturna apagada"
 else
-  hyprctl hyprsunset temperature 4200 >/dev/null; echo on > "$F"
+  hyprctl hyprsunset temperature "$temp" >/dev/null; echo on > "$F"
   notify-send -a "LUZ NOCTURNA" -t 1500 "Luz nocturna encendida"
 fi

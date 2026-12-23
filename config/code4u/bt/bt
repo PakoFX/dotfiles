@@ -14,6 +14,8 @@
 # confiables; se guardan en Descargas/Bluetooth y avisa con una notificación.
 # Colores en bt.css (plantilla en ~/dotfiles/.plantillas-tema).
 import json, os, re, shutil, signal, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import sin_nvidia
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
@@ -404,6 +406,7 @@ def servicio(abrir=False):
     signal.signal(signal.SIGUSR1, signal.SIG_IGN)   # hasta que estén los manejadores
     signal.signal(signal.SIGUSR2, signal.SIG_IGN)
 
+    sin_nvidia.poner()
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
@@ -694,6 +697,7 @@ def servicio(abrir=False):
             mios.append(etiqueta("Leyendo…", "vacio"))
             pintar_cerca([])
         win.present()
+        sin_nvidia.quitar()
         refrescar()
         return win
 

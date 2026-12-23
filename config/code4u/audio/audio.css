@@ -1,0 +1,63 @@
+/* Mezclador de la barra (clic derecho en VOL) · estilo «cronometraje» (igual que el reloj).
+   Fondo y textos son la paleta de CODE4U: `wall/theme` los cambia por los del fondo
+   (plantilla en ~/dotfiles/.plantillas-tema). El rojo #e33a8e es fijo: el único acento. */
+window.audio { background: transparent; }
+
+.tarjeta {
+  background: #0d0f24;
+  border: 1px solid #2a2f5e;
+  border-top: 3px solid #e33a8e;
+  border-radius: 2px;
+  padding: 14px 18px 18px;
+  color: #f2ead8;
+  font-family: "Titillium Web", sans-serif;
+  font-size: 14px;
+  min-width: 380px;
+}
+
+.titulo {
+  font-size: 11px; font-weight: 900; letter-spacing: 3px; color: #f2ead8;
+  border-left: 3px solid #e33a8e; padding-left: 8px;
+}
+.seccion { font-size: 10px; font-weight: 900; letter-spacing: 2px; color: #aab4f2; margin-top: 4px; }
+.sub { font-size: 12px; color: #aab4f2; }
+.vacio { color: #aab4f2; font-size: 13px; padding: 10px 4px; }
+.aviso { font-size: 12px; color: #f2ead8; background: #161a40; border-left: 3px solid #e33a8e; border-radius: 2px; padding: 6px 10px; }
+.aviso.ok { border-left-color: #aab4f2; }
+
+/* cada salida y cada app */
+.fila { background: #161a40; border-radius: 2px; padding: 8px 10px 8px 12px; border-left: 3px solid transparent; }
+.fila.activa { border-left-color: #e33a8e; }
+.icono-tipo { font-family: "JetBrainsMono Nerd Font"; font-size: 22px; color: #aab4f2; min-width: 30px; }
+.fila.activa .icono-tipo { color: #f2ead8; }
+.nombre { font-weight: 700; font-size: 15px; }
+
+button.secundario {
+  background: #22264f; color: #f2ead8; border: none; box-shadow: none; border-radius: 2px;
+  padding: 0 12px; font-weight: 700; min-height: 30px;
+}
+button.secundario:hover { background: #2a2f5e; }
+
+
+/* silencio + barrita + porcentaje */
+button.mudo {
+  font-family: "JetBrainsMono Nerd Font"; font-size: 17px; color: #f2ead8;
+  background: transparent; border: none; box-shadow: none; border-radius: 2px; min-width: 30px; min-height: 28px; padding: 0;
+}
+button.mudo:hover { background: #22264f; }
+.callado button.mudo { color: #e33a8e; }
+.callado scale, .callado .num { opacity: 0.45; }
+.num { font-size: 12px; font-weight: 700; color: #aab4f2; min-width: 38px; }
+scale { padding: 8px 6px; min-height: 12px; }
+scale trough { background: #2a2f5e; border: none; border-radius: 0; min-height: 4px; }
+scale highlight { background: #e33a8e; border: none; border-radius: 0; min-height: 4px; }
+scale slider { background: #f2ead8; border: none; box-shadow: none; border-radius: 0; min-width: 6px; min-height: 14px; margin: -5px 0; }
+
+/* por dónde suena cada app */
+button.elegir, button.opcion {
+  font-family: "Titillium Web", "JetBrainsMono Nerd Font"; font-size: 12px; font-weight: 700; color: #f2ead8;
+  background: #22264f; border: none; box-shadow: none; border-radius: 2px; min-height: 28px; padding: 0 10px;
+}
+button.opcion { background: transparent; }
+button.elegir:hover, button.opcion:hover { background: #2a2f5e; }
+button.opcion.elegida { background: #22264f; border-left: 3px solid #e33a8e; }

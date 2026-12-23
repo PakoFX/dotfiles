@@ -71,7 +71,7 @@ tooltip label { color: @fg; }
 }
 
 /* módulos: etiqueta chiquita arriba, valor abajo */
-#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #memory, #battery, #power-profiles-daemon, #custom-fan {
+#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #custom-gpu, #memory, #battery, #power-profiles-daemon, #custom-fan {
   padding: 0 9px;
   font-size: 11px;
 }
@@ -82,6 +82,7 @@ tooltip label { color: @fg; }
 #custom-cel.cargando { color: @green; }
 #custom-cel.bajo { color: @warn; }
 /* FAN: rosa al máximo, verde en silencio */
+#custom-gpu.rtx { color: @green; }
 #custom-fan.max { color: @accent; }
 #custom-fan.silencio { color: @green; }
 #power-profiles-daemon.performance { color: @accent; }

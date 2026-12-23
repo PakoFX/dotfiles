@@ -98,7 +98,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/code4u/wall/start")   -- fondo animado (mpvpaper) o estático (hyprpaper)
     hl.exec_cmd("~/.config/code4u/wall/pausa vigilar")   -- detiene el fondo detrás de ventanas sin transparencia
     hl.exec_cmd("~/.config/code4u/barra/tamano arrancar")   -- waybar con el tamaño de Ajustes → Apariencia
-    hl.exec_cmd("command -v swaync >/dev/null && swaync || mako")   -- avisos tipo boleto
+    hl.exec_cmd("~/.config/code4u/avisos")   -- avisos tipo boleto
     hl.exec_cmd("hypridle")
     hl.exec_cmd("hyprsunset")   -- luz nocturna automática (~/.config/hypr/hyprsunset.conf)
     -- paneles de la barra cargados en segundo plano para que abran al instante (~60 MB cada uno, 0 % CPU en reposo)
@@ -106,6 +106,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/code4u/red/red servicio")       -- red
     hl.exec_cmd("~/.config/code4u/bt/bt servicio")         -- Bluetooth (también acepta emparejamientos y archivos)
     hl.exec_cmd("kdeconnectd")                             -- KDE Connect: notificaciones, archivos y batería del cel
+    hl.exec_cmd("~/.config/code4u/audio/audio servicio")   -- mezclador (clic derecho en VOL)
     hl.exec_cmd("~/.config/code4u/cel/cel servicio")       -- panel CEL
     hl.exec_cmd("~/.config/code4u/puntero/puntero vigilar")   -- agranda el puntero al agitarlo (Ajustes → Puntero)
     hl.exec_cmd("~/.config/code4u/nvidia-boost")           -- NVIDIA: Dynamic Boost solo con MODO en MAX (sin NVIDIA no hace nada)
@@ -348,16 +349,68 @@ hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
 -- Teclas multimedia
-hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("~/.config/code4u/osd vol up"), { locked = true, repeating = true })
-hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("~/.config/code4u/osd vol down"),      { locked = true, repeating = true })
-hl.bind("XF86AudioMute", hl.dsp.exec_cmd("~/.config/code4u/osd vol mute"),     { locked = true, repeating = true })
-hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("~/.config/code4u/osd mic mute"),   { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("~/.config/code4u/osd bri up"),                  { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("~/.config/code4u/osd bri down"),                  { locked = true, repeating = true })
-hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"),       { locked = true })
-hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
-hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
-hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"),   { locked = true })
+local MULTI = {
+    XF86AudioRaiseVolume  = { "~/.config/code4u/osd vol up",   true },   -- true = se repite al dejarla presionada
+    XF86AudioLowerVolume  = { "~/.config/code4u/osd vol down", true },
+    XF86AudioMute         = { "~/.config/code4u/osd vol mute", false },
+    XF86AudioMicMute      = { "~/.config/code4u/osd mic mute", false },
+    XF86MonBrightnessUp   = { "~/.config/code4u/osd bri up",   true },
+    XF86MonBrightnessDown = { "~/.config/code4u/osd bri down", true },
+    XF86AudioNext  = { "playerctl next",       false },
+    XF86AudioPause = { "playerctl play-pause", false },
+    XF86AudioPlay  = { "playerctl play-pause", false },
+    XF86AudioPrev  = { "playerctl previous",   false },
+}
+
+-- Ajustes → Teclas especiales (~/.local/state/code4u/teclas; el formato está en code4u/teclas/teclas)
+do
+    local propias, pares, invertir = {}, {}, false
+    local dir = os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")
+    local f = io.open(dir .. "/code4u/teclas", "r")
+    if f then
+        for line in f:lines() do
+            local c = {}
+            for campo in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = campo end
+            if c[1] == "tecla" and c[2] and c[2] ~= "" then propias[c[2]] = c[3] or ""
+            elseif c[1] == "fn" then invertir = (c[2] == "invertir")
+            elseif c[1] == "par" and c[2] and c[3] then pares[c[2]] = c[3] end
+        end
+        f:close()
+    end
+
+    -- modo Fn al revés: F6 hace lo multimedia y Fn+F6 manda F6. Solo sin SHIFT/CTRL/ALT/SUPER (ALT+F4 sigue igual).
+    -- En una laptop solo cambia su teclado; uno externo se queda como viene.
+    local internos = { "at-translated-set-2-keyboard", "hp-wmi-hotkeys", "video-bus", "video-bus-1",
+                       "asus-wmi-hotkeys", "ideapad-extra-buttons", "thinkpad-extra-buttons", "acer-wmi-hotkeys",
+                       "dell-wmi-hotkeys", "intel-hid-events" }
+    local laptop = false
+    local bat = io.open("/sys/class/power_supply/BAT0/capacity") or io.open("/sys/class/power_supply/BAT1/capacity")
+    if bat then laptop = true; bat:close() end
+    local function solo(dentro) return laptop and { inclusive = dentro, list = internos } or nil end
+
+    local volteadas = {}
+    if invertir then
+        for tecla, multi in pairs(pares) do
+            local m = MULTI[multi]
+            if m and not propias[multi] and not propias[tecla] then
+                volteadas[multi] = true
+                hl.bind(tecla, hl.dsp.exec_cmd(m[1]), { locked = true, repeating = m[2], device = solo(true) })
+                hl.bind(multi, hl.dsp.send_shortcut({ mods = "", key = tecla, window = "activewindow" }),
+                        { repeating = true, device = solo(true) })
+            end
+        end
+    end
+    for tecla, m in pairs(MULTI) do
+        if not propias[tecla] and (laptop or not volteadas[tecla]) then
+            hl.bind(tecla, hl.dsp.exec_cmd(m[1]),
+                    { locked = true, repeating = m[2], device = volteadas[tecla] and solo(false) or nil })
+        end
+    end
+    for combo, orden in pairs(propias) do
+        pcall(hl.unbind, combo)   -- lo que tú elegiste gana
+        hl.bind(combo, orden ~= "" and hl.dsp.exec_cmd(orden) or hl.dsp.no_op())   -- vacío = no hace nada
+    end
+end
 
 --------------------------------
 ---- WINDOWS AND WORKSPACES ----
@@ -398,7 +451,7 @@ hl.layer_rule({ name = "nl-swaync",   match = { namespace = "^swaync-control-cen
 -- slurp (selección de capturas): sin animación al cerrar, si no el borde magenta sale en la foto
 hl.layer_rule({ name = "nl-slurp",    match = { namespace = "^selection$" },     no_anim = true })
 hl.layer_rule({ name = "nl-bar",      match = { namespace = "^waybar$" },        animation = "slide top" })
-hl.layer_rule({ name = "nl-paneles",  match = { namespace = "^code4u-(reloj|red|bt|cel)$" }, animation = "slide top" }) -- calendario, alarmas, red, Bluetooth y CEL bajan desde la barra
+hl.layer_rule({ name = "nl-paneles",  match = { namespace = "^code4u-(reloj|red|bt|cel|audio)$" }, animation = "slide top" }) -- calendario, alarmas, red, Bluetooth, CEL y mezclador bajan desde la barra
 
 -- Discord (Vesktop) vive en la parada 03 · CHAT
 hl.window_rule({

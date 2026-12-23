@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Centro de avisos (swaync) sin despertar la NVIDIA; el porqué está en sin_nvidia.py. Si no hay swaync, mako.
+command -v swaync >/dev/null || exec mako
+if [ -z "$VK_DRIVER_FILES" ]; then
+  otras=$(find /usr/share/vulkan/icd.d -name '*.json' ! -name '*nvidia*' 2>/dev/null | paste -sd:)
+  [ -n "$otras" ] && export VK_DRIVER_FILES="$otras"
+fi
+exec swaync
