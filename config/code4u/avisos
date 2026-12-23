@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
-# Centro de avisos (swaync) sin despertar la NVIDIA; el porqué está en sin_nvidia.py. Si no hay swaync, mako.
+# Centro de avisos (swaync; si no hay, mako).
+#   avisos arrancar → al iniciar sesión: lo abre como servicio de systemd. La barra y las apps también lo abren
+#                     por ahí (D-Bus), así solo hay uno y no se pelean por ver quién llega primero.
+#   avisos          → el programa en sí (lo llama swaync.service), sin despertar la NVIDIA: ver sin_nvidia.py
 command -v swaync >/dev/null || exec mako
+if [ "$1" = arrancar ]; then
+  systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE 2>/dev/null
+  systemctl --user reset-failed swaync.service 2>/dev/null
+  systemctl --user restart swaync.service && exit 0   # si systemd no puede, se abre directo
+fi
 if [ -z "$VK_DRIVER_FILES" ]; then
   otras=$(find /usr/share/vulkan/icd.d -name '*.json' ! -name '*nvidia*' 2>/dev/null | paste -sd:)
   [ -n "$otras" ] && export VK_DRIVER_FILES="$otras"

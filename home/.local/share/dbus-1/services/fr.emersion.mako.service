@@ -4,3 +4,4 @@
 [D-BUS Service]
 Name=org.freedesktop.Notifications
 Exec=/bin/sh -c 'exec "$HOME/.config/code4u/avisos"'
+SystemdService=swaync.service
