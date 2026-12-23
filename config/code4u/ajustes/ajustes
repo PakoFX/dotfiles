@@ -37,6 +37,8 @@ ENTRADA = os.path.join(STATE, "entrada")
 SUNSET = os.path.join(HOME, ".config/hypr/hyprsunset.conf")
 IDLE = os.path.join(HOME, ".config/hypr/hypridle.conf")
 LUZ_ESTADO = os.path.join(RUN, "code4u-luz")
+LUZ_AUTO = os.path.join(STATE, "luz-auto")   # dice «no» si el horario está desactivado (lo escribe code4u/luz)
+LUZ = os.path.join(CODE4U, "luz")
 SFX_MUTE = os.path.join(CODE4U, "sfx/.mute")
 
 ENTRADA_DEF = {"repeat_delay": 250, "repeat_rate": 40, "sensitivity": 0.0,
@@ -200,7 +202,16 @@ def guardar_sunset(s):
     if not vistos["noche"]:
         txt += f"\nprofile {{\n    time = {s['inicio']}:00\n    temperature = {s['temp']}\n}}\n"
     escribir(SUNSET, txt)
-    reiniciar("hyprsunset")
+    if luz_auto():
+        reiniciar("hyprsunset")
+
+
+def luz_auto():
+    """¿Se enciende sola según el horario?"""
+    try:
+        return open(LUZ_AUTO).read().strip() != "no"
+    except OSError:
+        return True
 
 
 @serial
@@ -223,6 +234,8 @@ def luz_activa(s=None):
     if r in ("true", "false"):
         return r == "false"
     import datetime as dt   # hyprsunset no está corriendo: según el horario
+    if not luz_auto():
+        return False
     s = s or leer_sunset()
     h = dt.datetime.now().hour
     i, f = s["inicio"], s["fin"]
@@ -233,7 +246,7 @@ def luz_activa(s=None):
 def poner_luz(on, temp):
     import time
     if not cmd("pgrep", "-x", "hyprsunset"):
-        lanzar("hyprsunset")
+        lanzar(LUZ, "arrancar")
     for _ in range(30):   # espera a que hyprsunset escuche
         if cmd("hyprctl", "hyprsunset", "identity", "get") in ("true", "false"):
             break
@@ -854,7 +867,9 @@ def main():
             h.append(self.ini)
             h.append(etiqueta("a", "fila-desc"))
             h.append(self.fin)
-            self.fila(g, "Horario automático", "Se enciende y se apaga sola a estas horas.", h)
+            self.auto = self.interruptor(self.cambiar_auto)
+            self.fila(g, "Encender sola por horario", "Apagado: nunca se pone sola; solo cuando tú la prendes.", self.auto)
+            self.horas = self.fila(g, "Horario", "Se enciende y se apaga sola a estas horas.", h)
 
             self.contenido.append(etiqueta("MONITORES", "grupo-titulo"))
             self.mons = caja(True, 0, "grupo")
@@ -871,6 +886,11 @@ def main():
                 if encendida:
                     poner_luz(True, int(v))
             en_hilo(hacer, lambda r: None)
+
+        def cambiar_auto(self, on):
+            import time
+            ok(LUZ, "auto", "si" if on else "no")
+            time.sleep(1)   # hyprsunset vuelve a abrir; después se relee el estado
 
         def cambiar_horario(self):
             ini, fin = self.ini.get_selected(), self.fin.get_selected()
@@ -892,16 +912,18 @@ def main():
                     mons = json.loads(cmd("hyprctl", "monitors", "-j") or "[]")
                 except ValueError:
                     mons = []
-                return b, s, luz_activa(s), mons
+                return b, s, luz_activa(s), luz_auto(), mons
 
             def pintar(r):
-                b, s, luz, mons = r
+                b, s, luz, auto, mons = r
                 self.bri.poner(round(b))
                 self.temp.poner(s["temp"])
                 self.p_ini(s["inicio"])
                 self.p_fin(s["fin"])
                 self.bloqueo = True
                 self.luz.set_active(luz)
+                self.auto.set_active(auto)
+                self.horas.set_sensitive(auto)
                 self.bloqueo = False
                 vaciar(self.mons)
                 for m in mons:

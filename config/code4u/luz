@@ -1,7 +1,27 @@
 #!/usr/bin/env bash
-# Luz nocturna (hyprsunset). Sola se pone cálida de 20:00 a 7:00 (~/.config/hypr/hyprsunset.conf).
-#   luz           → alterna a mano: cálida ↔ normal (hasta el siguiente cambio de horario)
-pgrep -x hyprsunset >/dev/null || { hyprsunset >/dev/null 2>&1 & sleep 0.5; }
+# Luz nocturna (hyprsunset).
+#   luz            → alterna a mano: cálida ↔ normal (con horario, hasta el siguiente cambio)
+#   luz arrancar   → abre hyprsunset (al iniciar sesión): con horario, o apagada si el horario está desactivado
+#   luz auto si|no → horario automático sí / no (Ajustes → Pantalla). Con «no», solo se prende si tú la prendes
+AUTO="${XDG_STATE_HOME:-$HOME/.local/state}/code4u/luz-auto"   # dice «no» si el horario está desactivado
+auto(){ [ "$(cat "$AUTO" 2>/dev/null)" != no ]; }
+case "$1" in
+  arrancar)
+    auto && exec hyprsunset
+    # hyprsunset no tiene opción para ignorar el horario: se le da una carpeta con la configuración vacía
+    V="${XDG_RUNTIME_DIR:-/tmp}/code4u-luz-sin-horario"
+    mkdir -p "$V/hypr"; echo "# sin horario" > "$V/hypr/hyprsunset.conf"
+    XDG_CONFIG_HOME="$V" exec hyprsunset --identity ;;
+  auto)
+    case "$2" in si|no) ;; *) echo "uso: luz auto si|no"; exit 1 ;; esac
+    mkdir -p "$(dirname "$AUTO")"; echo "$2" > "$AUTO"
+    pkill -u "$UID" -x hyprsunset
+    for _ in {1..30}; do pgrep -u "$UID" -x hyprsunset >/dev/null || break; sleep 0.1; done
+    rm -f "${XDG_RUNTIME_DIR:-/tmp}/code4u-luz"
+    setsid "$0" arrancar >/dev/null 2>&1 &
+    exit 0 ;;
+esac
+pgrep -x hyprsunset >/dev/null || { setsid "$0" arrancar >/dev/null 2>&1 & sleep 0.5; }
 F="${XDG_RUNTIME_DIR:-/tmp}/code4u-luz"
 # horario y temperatura de ~/.config/hypr/hyprsunset.conf (se cambian en Ajustes → Pantalla)
 C="$HOME/.config/hypr/hyprsunset.conf"
@@ -11,6 +31,7 @@ temp=$(awk '/temperature/{print $3; exit}' "$C" 2>/dev/null); temp=${temp:-4200}
 h=$(date +%-H)
 if [ "$ini" -gt "$fin" ]; then noche=$([ "$h" -ge "$ini" ] || [ "$h" -lt "$fin" ] && echo on || echo off)
 else noche=$([ "$h" -ge "$ini" ] && [ "$h" -lt "$fin" ] && echo on || echo off); fi
+auto || noche=off
 # estado real de la pantalla: sin filtro (identity) = apagada
 case "$(hyprctl hyprsunset identity get 2>/dev/null)" in
   true) ahora=off ;; false) ahora=on ;;
