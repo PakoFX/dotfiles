@@ -231,6 +231,30 @@ end)
 -- (sin sonido al cambiar de escritorio; para volver a tenerlo, descomentar)
 -- hl.on("workspace.active", function() hl.exec_cmd(sfx .. " ws") end)
 
+-- Steam y Discord abren primero una ventanita de carga y luego la principal. Hyprland solo
+-- recuerda el escritorio de la primera; esto manda las siguientes ahí mismo, aunque ya te
+-- hayas cambiado de escritorio. Pasados 3 minutos, las ventanas nuevas abren donde estés.
+local APPS_CON_CARGA = { steam = true, vesktop = true, discord = true }
+local origenes = {}
+hl.on("window.open", function(w)
+    if not w or not w.pid or w.pid <= 0 or not w.workspace then return end
+    local f = io.open("/proc/" .. w.pid .. "/environ", "rb")
+    local entorno = f and f:read("a") or ""
+    if f then f:close() end
+    -- mismo lanzamiento = misma ficha de Hyprland (o mismo proceso, si la app la borró)
+    local clave = entorno:match("HL_INITIAL_WORKSPACE_TOKEN=([%w%-]+)") or ("pid" .. w.pid)
+    local ahora = os.time()
+    for k, o in pairs(origenes) do
+        if ahora - o.hora > 180 then origenes[k] = nil end
+    end
+    local o = origenes[clave]
+    if not o then
+        origenes[clave] = { id = w.workspace.id, hora = ahora }
+    elseif APPS_CON_CARGA[(w.class or ""):lower()] and o.id > 0 and w.workspace.id ~= o.id then
+        hl.dispatch(hl.dsp.window.move({ workspace = o.id, window = "address:" .. w.address, follow = false }))
+    end
+end)
+
 -------------------------------
 ---- ENVIRONMENT VARIABLES ----
 -------------------------------
@@ -586,13 +610,6 @@ hl.layer_rule({ name = "nl-swaync",   match = { namespace = "^swaync-control-cen
 hl.layer_rule({ name = "nl-slurp",    match = { namespace = "^selection$" },     no_anim = true })
 hl.layer_rule({ name = "nl-bar",      match = { namespace = "^waybar$" },        animation = "slide top" })
 hl.layer_rule({ name = "nl-paneles",  match = { namespace = "^code4u-(reloj|red|bt|cel|audio)$" }, animation = "slide top" }) -- calendario, alarmas, red, Bluetooth, CEL y mezclador bajan desde la barra
-
--- Discord (Vesktop) vive en la parada 03 · CHAT
-hl.window_rule({
-    name  = "vesktop-chat",
-    match = { class = "^(vesktop|discord)$" },
-    workspace = "3 silent",
-})
 
 -- Explorador (Nemo, Thunar) translúcido como kitty / Vesktop (GTK3 no respeta rgba en CSS)
 hl.window_rule({
