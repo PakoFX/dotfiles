@@ -7,7 +7,7 @@
 # Usa NetworkManager (nmcli). Colores en red.css (plantilla en ~/dotfiles/.plantillas-tema).
 import os, signal, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-import sin_nvidia
+import sin_nvidia, solo_uno
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
@@ -369,6 +369,7 @@ def servicio(abrir=False):
             if panel["win"]:
                 cerrar()
             else:
+                solo_uno.cerrar_otros("red")
                 panel["win"] = armar(app)
         except Exception as e:
             print(f"red: no se pudo abrir el panel: {e}", file=sys.stderr)
@@ -776,6 +777,7 @@ def servicio(abrir=False):
         listo["ya"] = True
         app.hold()   # sigue vivo aunque el panel esté cerrado
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, alternar)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, solo_uno.SENAL, lambda: (cerrar(), True)[1])   # se abrió otro panel
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
         # el PID se publica hasta ahora, cuando ya responde a la señal
         with open(PIDF, "w") as f:

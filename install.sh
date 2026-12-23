@@ -57,6 +57,8 @@ for d in "$DOTS"/config/*; do
   esac
 done
 link "$DOTS/home/.zshrc" "$HOME/.zshrc"
+link "$DOTS/home/.zprofile" "$HOME/.zprofile"   # abre Hyprland en tty1 y pide contraseña si se cierra
+link "$DOTS/home/.local/bin/start" "$HOME/.local/bin/start"   # volver al escritorio desde la terminal
 for f in "$DOTS"/home/.local/share/applications/*.desktop; do   # lanzadores con icono cambiado
   link "$f" "$HOME/.local/share/applications/$(basename "$f")"
 done

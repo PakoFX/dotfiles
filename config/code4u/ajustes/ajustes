@@ -308,7 +308,7 @@ def guardar_idle(t):
     try:
         txt = open(IDLE).read()
     except OSError:
-        txt = ("general {\n    lock_cmd = pidof hyprlock || hyprlock --grace 600\n    before_sleep_cmd = loginctl lock-session\n"
+        txt = ("general {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n"
                "    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({action = \"on\"})'\n}\n")
     hechos = set()
     poner_t = lambda b, v: re.sub(r"(timeout\s*=\s*)\d+", lambda x: f"{x.group(1)}{v}", b, count=1)

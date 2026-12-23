@@ -202,8 +202,8 @@ local browser     = "brave"
 ---- AUTOSTART ----
 -------------------
 hl.on("hyprland.start", function()
-    -- greetd entra solo (autologin): la sesión arranca bloqueada con el boarding pass
-    hl.exec_cmd("pidof hyprlock || hyprlock --immediate-render --no-fade-in")
+    -- la compu entra sola (autologin): la sesión arranca bloqueada con el boarding pass; si no abre, se cierra
+    hl.exec_cmd("~/.config/code4u/bloqueo-inicio")
     hl.exec_cmd("~/.config/code4u/wall/start")   -- fondo animado (mpvpaper) o estático (hyprpaper)
     hl.exec_cmd("~/.config/code4u/wall/pausa vigilar")   -- detiene el fondo detrás de ventanas sin transparencia
     hl.exec_cmd("~/.config/code4u/barra/tamano arrancar")   -- waybar con el tamaño de Ajustes → Apariencia
@@ -454,7 +454,7 @@ hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exec_cmd("~/.config/code4u/sfx/toggle"
 hl.bind(mainMod .. " + P",      hl.dsp.window.pseudo())
 hl.bind(mainMod .. " + J",      hl.dsp.layout("togglesplit"))
 hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("~/.config/code4u/barra/tamano arrancar"))
-hl.bind(mainMod .. " + N",      hl.dsp.exec_cmd("swaync-client -t -sw"))   -- centro de avisos
+hl.bind(mainMod .. " + N",      hl.dsp.exec_cmd("~/.config/code4u/solo_uno.py; swaync-client -t -sw"))   -- centro de avisos
 hl.bind(mainMod .. " + SHIFT + N", hl.dsp.exec_cmd("swaync-client -d -sw"))  -- no molestar
 
 -- Capturas (~/.config/code4u/shot): guardan en ~/Imágenes/Capturas + portapapeles

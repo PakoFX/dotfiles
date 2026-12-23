@@ -232,7 +232,7 @@
     },
     "tooltip": false,
     "escape": true,
-    "on-click": "swaync-client -t -sw",
+    "on-click": "~/.config/code4u/solo_uno.py; swaync-client -t -sw",
     "on-click-right": "swaync-client -d -sw"
   },
 

@@ -13,8 +13,10 @@ slurp_c4(){ slurp -b 0d0f2488 -c e33a8eff -s e33a8e1a -w 2 -B 0d0f2400 "$@"; }
 
 case "${1:-region}" in
   region|edit) GEO=$(slurp_c4) || exit 0; sleep 0.15; grim -g "$GEO" "$FILE" ;;   # espera a que se quite el overlay
-  window)      GEO=$(hyprctl activewindow -j | python3 -c 'import json,sys;w=json.load(sys.stdin);print(f"{w[\"at\"][0]},{w[\"at\"][1]} {w[\"size\"][0]}x{w[\"size\"][1]}")' 2>/dev/null)
-               [ -n "$GEO" ] && grim -g "$GEO" "$FILE" || grim "$FILE" ;;
+  window)      GEO=$(hyprctl activewindow -j | python3 -c 'import json,sys;w=json.load(sys.stdin);print("%d,%d %dx%d" % (*w["at"], *w["size"]))' 2>/dev/null)
+               # sin ventana activa se avisa; nunca se captura toda la pantalla en su lugar
+               [ -n "$GEO" ] || { notify-send -a CAPTURA "SIN CAPTURA" "No hay ninguna ventana activa."; exit 1; }
+               grim -g "$GEO" "$FILE" ;;
   screen)      grim "$FILE" ;;
   *) echo "uso: shot region|window|screen|edit"; exit 1 ;;
 esac

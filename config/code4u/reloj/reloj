@@ -12,7 +12,7 @@
 import datetime as dt, json, os, signal, subprocess, sys, threading, time, uuid
 import contextlib, fcntl
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-import sin_nvidia
+import sin_nvidia, solo_uno
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -364,6 +364,7 @@ def servicio(primero=None):
             mismo = actual["modo"] == modo
             cerrar()
             if not mismo:
+                solo_uno.cerrar_otros("reloj")
                 actual["win"], actual["modo"] = armar(app, modo), modo
         except Exception as e:
             print(f"reloj: no se pudo abrir {modo}: {e}", file=sys.stderr)
@@ -656,6 +657,7 @@ def servicio(primero=None):
         app.hold()   # sigue vivo aunque no haya ningún panel abierto
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, alternar, "calendario")
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, alternar, "alarmas")
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, solo_uno.SENAL, lambda: (cerrar(), True)[1])   # se abrió otro panel
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
         # el PID se publica hasta ahora, cuando ya responde a las señales
         with open(PIDF, "w") as f:
