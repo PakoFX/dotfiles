@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Bloqueo al encender: la compu entra sola (autologin), así que hyprlock es quien pide la contraseña.
+# hyprlock termina con 0 solo si se desbloqueó bien. Si no abre (o se cae) dos veces, se cierra
+# Hyprland para no dejar el escritorio abierto; ahí la consola (~/.zprofile) o greetd piden la contraseña.
+pidof hyprlock >/dev/null && exit 0
+for _ in 1 2; do
+  hyprlock --immediate-render --no-fade-in && exit 0
+done
+hyprctl dispatch 'hl.dsp.exit()' || pkill -x Hyprland

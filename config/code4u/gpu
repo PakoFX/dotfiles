@@ -19,8 +19,11 @@ done
 # AMD: el dato es instantáneo y brinca mucho, se promedian 5 lecturas
 a="" at=""
 if [ -r "$amd/gpu_busy_percent" ]; then
+  # espera sin lanzar «sleep»: leer con límite de tiempo de un tubo que nunca manda nada
+  exec {nada}<> <(:)
   s=0
-  for _ in 1 2 3 4 5; do read -r v < "$amd/gpu_busy_percent"; s=$((s + v)); sleep 0.04; done
+  for _ in 1 2 3 4 5; do read -r v < "$amd/gpu_busy_percent"; s=$((s + v)); read -rt 0.04 -u "$nada" _; done
+  exec {nada}>&-
   a=$((s / 5))
   for t in "$amd"/hwmon/hwmon*/temp1_input; do [ -r "$t" ] && read -r at < "$t" && at=$((at / 1000)); done
 fi
@@ -31,7 +34,7 @@ fi
 n="" detalle="dormida (no gasta)"
 estado=""; [ -n "$nv" ] && read -r estado < "$nv/power/runtime_status"
 if [ "$estado" = active ]; then
-  ahora=$(date +%s); visto=0
+  printf -v ahora '%(%s)T' -1; visto=0
   [ -r "$ESTADO" ] && read -r visto < "$ESTADO"
   [[ "$visto" =~ ^[0-9]+$ ]] || visto=0
   if [ $((ahora - visto)) -lt "$PAUSA" ]; then

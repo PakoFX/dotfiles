@@ -7,16 +7,18 @@
 # Clic: AUTO → SILENCIO → MAX → AUTO. Escribir necesita la regla udev
 # hardware/hp/91-code4u-fans.rules (./install.sh --system la pone si detecta la laptop HP).
 H=""
-for d in /sys/class/hwmon/hwmon*; do [ "$(cat "$d/name" 2>/dev/null)" = hp ] && H="$d" && break; done
+# se corre cada 5 s: lee con «read» en vez de cat/cut/tr para no lanzar un proceso por dato
+for d in /sys/class/hwmon/hwmon*; do n=""; [ -r "$d/name" ] && read -r n < "$d/name"; [ "$n" = hp ] && H="$d" && break; done
 [ -n "$H" ] || { echo '{"text":"","class":"none"}'; exit 0; }
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/code4u"
 ANTES="$STATE/fan-perfil-antes"   # perfil de energía que había antes de entrar a SILENCIO
 PEND="${XDG_RUNTIME_DIR:-/tmp}/code4u-fan-pendiente"   # lo que la barra muestra mientras el firmware aplica el cambio
-mode=$(cat "$H/pwm1_enable")
+read -r mode < "$H/pwm1_enable"
 # busctl en vez de powerprofilesctl: responde en 2 ms (powerprofilesctl arranca Python, ~80 ms)
-perfil_get(){ busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null | cut -d'"' -f2; }
+# deja el perfil en $perfil (busctl contesta: s "balanced")
+perfil_get(){ perfil=$(busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null); perfil=${perfil#*\"}; perfil=${perfil%\"*}; }
 perfil_set(){ busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile s "$1"; }
-perfil=$(perfil_get)
+perfil_get
 lbl="<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>FAN</span>"
 
 pwm(){ echo "$1" > "$H/pwm1_enable" 2>/dev/null || { notify-send -a OSD -u critical "VENTILADORES" "Sin permiso: falta la regla udev (./install.sh --system)"; exit 1; }; }
@@ -47,9 +49,9 @@ case "${1:-status}" in
     notify-send -a OSD "VENTILADORES" "$msg" &
     wait ;;
   *)
-    r1=$(cat "$H/fan1_input"); r2=$(cat "$H/fan2_input")
+    read -r r1 < "$H/fan1_input"; read -r r2 < "$H/fan2_input"
     t=""; [ -f "$PEND" ] && [ -n "$(find "$PEND" -newermt '-3 seconds' 2>/dev/null)" ] && t=$(cat "$PEND")
-    if [ -n "$t" ]; then c=$(echo "$t" | tr 'A-Z' 'a-z')
+    if [ -n "$t" ]; then c=${t,,}
     elif [ "$mode" = 0 ]; then t="MAX"; c="max"; elif [ "$perfil" = power-saver ]; then t="SILENCIO"; c="silencio"; else t="AUTO"; c="auto"; fi
     printf '{"text":"%s\\n%s","class":"%s","tooltip":"Ventiladores: %s / %s RPM · clic: AUTO → SILENCIO → MAX\\nSILENCIO = modo ECO"}\n' "$lbl" "$t" "$c" "$r1" "$r2" ;;
 esac

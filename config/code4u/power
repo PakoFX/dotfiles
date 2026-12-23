@@ -3,6 +3,7 @@
 # Lo abre el botón ⏻ de waybar. Lo que no tiene vuelta (reiniciar, apagar, salir) pide confirmación.
 THEME="$HOME/.config/code4u/power.rasi"
 pkill -x rofi && exit 0
+"$HOME/.config/code4u/solo_uno.py"; swaync-client -cp -sw   # cierra los paneles de la barra
 
 # un solo clic elige (por defecto rofi pide doble clic)
 menu(){ rofi -dmenu -i -no-custom -p "$1" -theme "$THEME" -format i -me-select-entry "" -me-accept-entry MousePrimary; }

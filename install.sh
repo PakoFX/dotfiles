@@ -52,6 +52,8 @@ for d in "$DOTS"/config/*; do
   esac
 done
 link "$DOTS/home/.zshrc" "$HOME/.zshrc"
+link "$DOTS/home/.zprofile" "$HOME/.zprofile"   # abre Hyprland en tty1 y pide contraseña si se cierra
+link "$DOTS/home/.local/bin/start" "$HOME/.local/bin/start"   # volver al escritorio desde la terminal
 
 say "Extras según tu hardware (hardware/README.md)"
 if command -v vainfo >/dev/null && vainfo >/dev/null 2>&1; then   # video por hardware

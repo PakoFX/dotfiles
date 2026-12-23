@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# start: volver a entrar al escritorio desde la terminal negra (la que queda al cerrar sesión)
+if [ -n "$WAYLAND_DISPLAY" ] || pgrep -u "$UID" -x Hyprland >/dev/null; then
+  echo "El escritorio ya está abierto."; exit 1
+fi
+case "$(tty)" in
+  /dev/tty[0-9]*) ;;
+  *) echo "start solo funciona en la terminal de la compu, no por SSH."; exit 1 ;;
+esac
+trap ':' INT QUIT TSTP   # Ctrl+C o Ctrl+Z no deben saltarse el bloqueo
+mkdir -p ~/.local/state/code4u
+clear   # quita lo que haya quedado, como el logo de Hyprland (la gota)
+printf '\e[?25l'
+start-hyprland >~/.local/state/code4u/start-hyprland.log 2>&1
+printf '\e[?25h'
+clear; printf '\n  El escritorio se cerró. Escribe tu contraseña para usar la terminal.\n\n'
+vlock || { kill -HUP "$PPID"; exit 1; }   # si no se puede bloquear, se cierra la sesión
+clear; printf '\n  Sesión cerrada.\n\n  start      volver al escritorio\n  poweroff   apagar\n  reboot     reiniciar\n\n'
