@@ -1,0 +1,31 @@
+# VICTUS · animación de arranque (Plymouth, módulo script)
+# Cuadros de 480x360 generados por gen.py a partir del logo del firmware (BGRT).
+# El recuadro está centrado en el logo; en el firmware el logo está 12 px abajo del
+# centro de la pantalla, así que aquí también, para que no "brinque".
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+INTRO = 45;
+LOOP = 60;
+for (i = 0; i < INTRO; i++) intro[i] = Image("intro-" + i + ".png");
+for (i = 0; i < LOOP; i++) loop[i] = Image("frame-" + i + ".png");
+
+sprite = Sprite();
+sprite.SetX(Window.GetX() + Window.GetWidth() / 2 - 240);
+sprite.SetY(Window.GetY() + Window.GetHeight() / 2 + 12 - 180);
+sprite.SetImage(intro[0]);
+
+tick = 0;
+fun refresh_callback() {
+    f = Math.Int(tick * 30 / 50);          # Plymouth refresca a 50 Hz; la animación va a 30 fps
+    if (f < INTRO) {
+        sprite.SetImage(intro[f]);
+    } else {
+        k = f - INTRO;
+        k = k - Math.Int(k / LOOP) * LOOP;
+        sprite.SetImage(loop[k]);
+    }
+    tick++;
+}
+Plymouth.SetRefreshFunction(refresh_callback);

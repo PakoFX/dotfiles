@@ -5,7 +5,7 @@
 # el siguiente elemento sube a ocupar el hueco y arriba se ve qué se borró.
 SFX="$HOME/.config/code4u/sfx/play"
 THUMBS="$HOME/.cache/code4u/clip"
-HELP="<span size='small' foreground='#aab4f2'>ENTER copiar · ALT+D borrar · ALT+X vaciar todo</span>"
+HELP="<span size='small' foreground='#dbc0c1'>ENTER copiar · ALT+D borrar · ALT+X vaciar todo</span>"
 
 # ── lanzador: abre rofi usando este mismo archivo como modo ──
 if [ -z "${ROFI_RETV:-}" ]; then
@@ -48,7 +48,7 @@ case "${ROFI_RETV}" in
        gone=${ROFI_INFO#*$'\t'}; gone=$(esc "${gone:0:60}")
        total=$(cliphist list | wc -l)
        sel=$(( ${idx:-1} - 1 )); (( sel >= total )) && sel=$(( total - 1 )); (( sel < 0 )) && sel=0
-       printf '\0message\x1f%s\n' "<span foreground='#e33a8e'><b>󰆴 SE FUE AL BOTE</b></span>  <span foreground='#aab4f2'><s>$gone</s></span>"
+       printf '\0message\x1f%s\n' "<span foreground='#ffb2b7'><b>󰆴 SE FUE AL BOTE</b></span>  <span foreground='#dbc0c1'><s>$gone</s></span>"
        printf '\0keep-selection\x1ftrue\n\0keep-filter\x1ftrue\n\0new-selection\x1f%s\n' "$sel"
      fi
      listar ;;

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# CODE4U · uso de la gráfica para la barra (módulo custom/gpu de waybar)
+#   GPU = la integrada (AMD, dibuja el escritorio)
+#   RTX = la NVIDIA, solo mientras está despierta (juegos, prime-run…)
+# Consultar la NVIDIA la despierta y no la deja dormir (gasta batería). Por eso: dormida no se le
+# pregunta nada, y si está en 0 % (o no contesta) se deja de preguntar PAUSA segundos para que pueda dormirse.
+PAUSA=30
+ESTADO="${XDG_RUNTIME_DIR:-/tmp}/code4u-gpu"   # hora en que se vio en 0 %
+
+amd="" nv=""
+for d in /sys/bus/pci/devices/*; do
+  read -r clase < "$d/class"
+  case "$clase" in 0x03*) ;; *) continue ;; esac
+  read -r marca < "$d/vendor"
+  case "$marca" in 0x1002) amd="$d" ;; 0x10de) nv="$d" ;; esac
+done
+
+# integrada: el dato es instantáneo y brinca mucho, se promedian 5 lecturas
+a="" at=""
+if [ -r "$amd/gpu_busy_percent" ]; then
+  s=0
+  for _ in 1 2 3 4 5; do read -r v < "$amd/gpu_busy_percent"; s=$((s + v)); sleep 0.04; done
+  a=$((s / 5))
+  for t in "$amd"/hwmon/hwmon*/temp1_input; do [ -r "$t" ] && read -r at < "$t" && at=$((at / 1000)); done
+fi
+
+n="" detalle="dormida (no gasta)"
+estado=""; [ -n "$nv" ] && read -r estado < "$nv/power/runtime_status"
+if [ "$estado" = active ]; then
+  ahora=$(date +%s); visto=0
+  [ -r "$ESTADO" ] && read -r visto < "$ESTADO"
+  [[ "$visto" =~ ^[0-9]+$ ]] || visto=0
+  if [ $((ahora - visto)) -lt "$PAUSA" ]; then
+    detalle="en reposo"
+  else
+    IFS=', ' read -r u nt nw nm < <(timeout 2 nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used --format=csv,noheader,nounits 2>/dev/null)
+    if [[ "$u" =~ ^[0-9]+$ ]]; then
+      detalle="$u% · ${nt} °C · ${nw} W · ${nm} MB"
+      if [ "$u" -gt 0 ]; then n="$u"; rm -f "$ESTADO"; else echo "$ahora" > "$ESTADO"; detalle="en reposo"; fi
+    else detalle="sin datos"; echo "$ahora" > "$ESTADO"; fi
+  fi
+else
+  rm -f "$ESTADO"
+fi
+
+if [ -n "$n" ]; then etiqueta=RTX; valor=$n; clase=rtx; else etiqueta=GPU; valor=${a:-0}; clase=integrada; fi
+tip="Integrada (AMD): ${a:-?}%${at:+ · $at °C}"
+[ -n "$nv" ] && tip="$tip\\nNVIDIA RTX: $detalle"
+printf '{"text":"<span size='"'7pt'"' foreground='"'#aab4f2'"' letter_spacing='"'1600'"'>%s</span>\\n%s%%","class":"%s","tooltip":"%s\\nclic: abrir btop"}\n' "$etiqueta" "$valor" "$clase" "$tip"

@@ -1,37 +1,37 @@
 # CODE4U · zathura (PDFs) — paleta ruta nocturna
 set font                    "MartianMono Nerd Font 10"
-set default-bg              "rgba(13,15,36,0.92)"
-set default-fg              "#f2ead8"
-set statusbar-bg            "#12153a"
-set statusbar-fg            "#aab4f2"
+set default-bg              "rgba(29,16,16,0.92)"
+set default-fg              "#f8dcdc"
+set statusbar-bg            "#261818"
+set statusbar-fg            "#dbc0c1"
 set statusbar-h-padding     14
 set statusbar-v-padding     6
-set inputbar-bg             "#1b1f4a"
-set inputbar-fg             "#f2ead8"
-set notification-bg         "#1b1f4a"
-set notification-fg         "#f2ead8"
+set inputbar-bg             "#2b1c1c"
+set inputbar-fg             "#f8dcdc"
+set notification-bg         "#2b1c1c"
+set notification-fg         "#f8dcdc"
 set notification-error-bg   "#d8323c"
-set notification-error-fg   "#f2ead8"
+set notification-error-fg   "#f8dcdc"
 set notification-warning-bg "#f2c76b"
-set notification-warning-fg "#0d0f24"
-set completion-bg           "#12153a"
-set completion-fg           "#aab4f2"
-set completion-group-bg     "#0d0f24"
-set completion-group-fg     "#6b79d6"
-set completion-highlight-bg "#e33a8e"
-set completion-highlight-fg "#f2ead8"
-set index-bg                "#0d0f24"
-set index-fg                "#aab4f2"
-set index-active-bg         "#5a1f45"
-set index-active-fg         "#f2ead8"
+set notification-warning-fg "#1d1010"
+set completion-bg           "#261818"
+set completion-fg           "#dbc0c1"
+set completion-group-bg     "#1d1010"
+set completion-group-fg     "#f6b8a9"
+set completion-highlight-bg "#ffb2b7"
+set completion-highlight-fg "#f8dcdc"
+set index-bg                "#1d1010"
+set index-fg                "#dbc0c1"
+set index-active-bg         "#920029"
+set index-active-fg         "#f8dcdc"
 set highlight-color         "rgba(242,199,107,0.35)"
-set highlight-active-color  "rgba(227,58,142,0.45)"
-set highlight-fg            "#0d0f24"
+set highlight-active-color  "rgba(255,178,183,0.45)"
+set highlight-fg            "#1d1010"
 
 # modo noche (Ctrl+R): el PDF con fondo azul noche y letras crema
 set recolor                 true
-set recolor-lightcolor      "#0d0f24"
-set recolor-darkcolor       "#f2ead8"
+set recolor-lightcolor      "#1d1010"
+set recolor-darkcolor       "#f8dcdc"
 set recolor-keephue         true
 set recolor-reverse-video   true
 
@@ -42,8 +42,8 @@ set smooth-scroll           true
 set window-title-basename   true
 set guioptions              "sv"
 set page-padding            6
-set render-loading-bg       "#12153a"
-set render-loading-fg       "#e33a8e"
+set render-loading-bg       "#261818"
+set render-loading-fg       "#ffb2b7"
 
 map <C-r> recolor
 map u scroll half-up

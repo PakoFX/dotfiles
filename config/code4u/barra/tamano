@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+# Tamaño de la barra (waybar): agranda o achica alto, letras y espacios con un solo número.
+#   tamano            → dice el tamaño actual (100 = normal)
+#   tamano <80-160>   → lo guarda y reinicia la barra con ese tamaño (lo usa Ajustes → Apariencia)
+#   tamano arrancar   → arranca waybar con el tamaño guardado (lo usa Hyprland al iniciar y SUPER+SHIFT+R)
+#   tamano aplicar    → vuelve a generar la copia escalada y recarga (lo llama wall/theme al cambiar colores)
+# La barra original no se toca: se escala una copia de ~/.config/waybar/{config.jsonc,style.css}
+# en ~/.cache/code4u/barra/ y waybar se arranca con esa copia.
+import fcntl, os, re, subprocess, sys, time
+
+HOME = os.path.expanduser("~")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u", "barra-tamano")
+SRC = os.path.join(HOME, ".config/waybar")
+OUT = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), "code4u/barra")
+MIN, MAX = 80, 160
+# propiedades que crecen con el tamaño; los bordes y sombras se quedan igual
+PROPS = r"font-size|padding(?:-\w+)?|margin(?:-\w+)?|min-height|min-width|letter-spacing"
+
+
+def leer():
+    try:
+        return max(MIN, min(MAX, int(open(STATE).read().strip())))
+    except (OSError, ValueError):
+        return 100
+
+
+def generar(pct):
+    f = pct / 100
+    os.makedirs(OUT, exist_ok=True)
+
+    def px(m):
+        v = float(m.group(1)) * f
+        return f"{v:.1f}".rstrip("0").rstrip(".") + "px"
+
+    css = open(os.path.join(SRC, "style.css")).read()
+    css = re.sub(rf"\b({PROPS})(\s*:\s*)([^;{{}}]+)",
+                 lambda m: m.group(1) + m.group(2) + re.sub(r"(-?\d+(?:\.\d+)?)px", px, m.group(3)), css)
+    escribir(os.path.join(OUT, "style.css"), css)
+
+    cfg = open(os.path.join(SRC, "config.jsonc")).read()
+    cfg = re.sub(r'("height"\s*:\s*)(\d+)', lambda m: f"{m.group(1)}{round(int(m.group(2)) * f)}", cfg, count=1)
+    escribir(os.path.join(OUT, "config.jsonc"), cfg)
+
+
+def escribir(ruta, texto):
+    """Completo o nada (temporal + os.replace): waybar nunca lee un archivo a medias."""
+    tmp = f"{ruta}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        f.write(texto)
+    os.replace(tmp, ruta)
+
+
+def arrancar(pct):
+    subprocess.run(["pkill", "-x", "waybar"], capture_output=True)
+    for _ in range(40):
+        if subprocess.run(["pgrep", "-x", "waybar"], capture_output=True).returncode:
+            break
+        time.sleep(0.05)
+    env = dict(os.environ, GDK_DPI_SCALE=f"{pct / 100:.2f}")   # el texto en «pt» de config.jsonc
+    subprocess.Popen(["waybar", "-c", os.path.join(OUT, "config.jsonc"), "-s", os.path.join(OUT, "style.css")],
+                     env=env, start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    # uno a la vez: dos cambios seguidos (o el tema y Ajustes al mismo tiempo) ya no abren dos barras
+    os.makedirs(OUT, exist_ok=True)
+    candado = open(os.path.join(OUT, ".candado"), "w")
+    fcntl.flock(candado, fcntl.LOCK_EX)
+    if arg == "":
+        print(leer())
+    elif arg == "arrancar":
+        generar(leer())
+        arrancar(leer())
+    elif arg == "aplicar":
+        generar(leer())
+        subprocess.run(["pkill", "-SIGUSR2", "-x", "waybar"], capture_output=True)
+    elif arg.isdigit():
+        pct = max(MIN, min(MAX, int(arg)))
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        escribir(STATE, f"{pct}\n")
+        generar(pct)
+        arrancar(pct)
+    else:
+        sys.exit(f"uso: {os.path.basename(sys.argv[0])} [<{MIN}-{MAX}>|arrancar|aplicar]")

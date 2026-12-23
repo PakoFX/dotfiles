@@ -49,7 +49,7 @@ spd = rng.choice([1, 1, 2], 400)                    # vueltas por loop (entero �
 def route_overlay():
     """El indicador de ruta de abajo a la derecha (igual al fondo original)."""
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    fonts = glob.glob("/home/wander/.local/share/fonts/**/*ourier*rime*.ttf", recursive=True)
+    fonts = glob.glob("/home/pakofx/.local/share/fonts/**/*ourier*rime*.ttf", recursive=True)
     font = ImageFont.truetype(sorted(fonts)[0], 11) if fonts else ImageFont.load_default()
     txt = " ".join("CODE4U · RUTA 03 · ANDÉN 4")
     tw = d.textlength(txt, font=font)

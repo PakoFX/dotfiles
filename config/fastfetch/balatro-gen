@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Convierte los comodines de Neovim (config/nvim/lua/balatro/raws/*.lua, formato img2art/alpha)
+# a texto ANSI de color verdadero para fastfetch: config/fastfetch/balatro/<Nombre>.ansi
+HERE="$(dirname "$(readlink -f "$0")")"
+SRC="$HERE/../nvim/lua/balatro/raws"
+OUT="$HERE/balatro"
+mkdir -p "$OUT"
+nvim --headless -u NONE -c "lua
+local src, out = [[$SRC]], [[$OUT]]
+for _, f in ipairs(vim.fn.globpath(src, '*.lua', false, true)) do
+  local ok, art = pcall(dofile, f)
+  if ok and type(art) == 'table' and art.val then
+    local indent = math.huge
+    for _, l in ipairs(art.val) do if l:match('%S') then indent = math.min(indent, #l:match('^(%s*)')) end end
+    if indent == math.huge then indent = 0 end
+    local res = {}
+    for i, line in ipairs(art.val) do
+      local s, pos = {}, indent
+      for _, h in ipairs((art.opts and art.opts.hl and art.opts.hl[i]) or {}) do
+        local a, b = math.max(h[2], indent), h[3]
+        if b > a then
+          if a > pos then s[#s+1] = '\27[0m' .. line:sub(pos + 1, a) end
+          local fg = vim.api.nvim_get_hl(0, { name = h[1] }).fg
+          if fg then
+            s[#s+1] = string.format('\27[38;2;%d;%d;%dm', bit.rshift(fg, 16), bit.band(bit.rshift(fg, 8), 255), bit.band(fg, 255))
+          end
+          s[#s+1] = line:sub(a + 1, b)
+          pos = b
+        end
+      end
+      if pos < #line then s[#s+1] = '\27[0m' .. line:sub(pos + 1) end
+      res[#res+1] = table.concat(s) .. '\27[0m'
+    end
+    local fh = io.open(out .. '/' .. vim.fn.fnamemodify(f, ':t:r') .. '.ansi', 'w')
+    fh:write(table.concat(res, '\n') .. '\n'); fh:close()
+  end
+end" -c q
+ls "$OUT" | wc -l

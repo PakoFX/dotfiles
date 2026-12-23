@@ -1,0 +1,5 @@
+# CODE4U · HP Victus 15 (Ryzen 5 8645HS + RTX 4050)
+# Nombres fijos sin ":" para AQ_DRM_DEVICES (el orden cardN cambia entre arranques).
+# Se copia a /etc/udev/rules.d/ con ./install.sh --system
+KERNEL=="card*", KERNELS=="0000:06:00.0", SUBSYSTEM=="drm", SUBSYSTEMS=="pci", SYMLINK+="dri/amd-igpu"
+KERNEL=="card*", KERNELS=="0000:01:00.0", SUBSYSTEM=="drm", SUBSYSTEMS=="pci", SYMLINK+="dri/nvidia-dgpu"

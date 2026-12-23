@@ -1,0 +1,52 @@
+/* Panel de Bluetooth de la barra · estilo «cronometraje» (igual que el reloj).
+   Fondo y textos son la paleta de CODE4U: `wall/theme` los cambia por los del fondo
+   (plantilla en ~/dotfiles/.plantillas-tema). El rojo #d8323c es fijo: el único acento. */
+window.bt { background: transparent; }
+
+.tarjeta {
+  background: #1d1010;
+  border: 1px solid #423031;
+  border-top: 3px solid #d8323c;
+  border-radius: 2px;
+  padding: 14px 18px 18px;
+  color: #f8dcdc;
+  font-family: "Titillium Web", sans-serif;
+  font-size: 14px;
+  min-width: 380px;
+}
+
+.titulo {
+  font-size: 11px; font-weight: 900; letter-spacing: 3px; color: #f8dcdc;
+  border-left: 3px solid #d8323c; padding-left: 8px;
+}
+.seccion { font-size: 10px; font-weight: 900; letter-spacing: 2px; color: #dbc0c1; margin-top: 4px; }
+.sub { font-size: 12px; color: #dbc0c1; }
+.vacio { color: #dbc0c1; font-size: 13px; padding: 10px 4px; }
+.aviso { font-size: 12px; color: #f8dcdc; background: #2b1c1c; border-left: 3px solid #d8323c; border-radius: 2px; padding: 6px 10px; }
+.aviso.ok { border-left-color: #dbc0c1; }
+
+/* cada aparato: ícono grande, nombre y estado, botones a la derecha */
+.fila { background: #2b1c1c; border-radius: 2px; padding: 8px 10px 8px 12px; border-left: 3px solid transparent; }
+.fila.activa { border-left-color: #d8323c; }
+.icono-tipo { font-family: "JetBrainsMono Nerd Font"; font-size: 22px; color: #dbc0c1; min-width: 30px; }
+.fila.activa .icono-tipo { color: #f8dcdc; }
+.nombre { font-weight: 700; font-size: 15px; }
+
+button.primario {
+  background: #d8323c; color: #ffffff; border: none; box-shadow: none;
+  border-radius: 2px; min-height: 30px; padding: 0 16px; font-weight: 900; letter-spacing: 1px;
+}
+button.primario:hover { background: #e8505a; }
+button.primario:disabled { background: #362627; color: #423031; }
+button.secundario {
+  background: #362627; color: #f8dcdc; border: none; box-shadow: none; border-radius: 2px;
+  padding: 0 12px; font-weight: 700; min-height: 30px;
+}
+button.secundario:hover { background: #423031; }
+button.icono { background: transparent; border: none; box-shadow: none; color: #dbc0c1; min-width: 30px; min-height: 30px; border-radius: 2px; }
+button.icono:hover { color: #d8323c; background: #362627; }
+
+switch { background: #362627; border: none; border-radius: 2px; }
+switch:checked { background: #d8323c; }
+switch > slider { background: #f8dcdc; border: none; box-shadow: none; border-radius: 2px; }
+spinner { color: #dbc0c1; }

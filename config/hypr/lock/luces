@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Semáforo de salida para la pantalla de bloqueo: se encienden las 5 luces rojas,
+# una por segundo, y luego se apagan todas ("lights out") dos segundos.
+n=$(( $(date +%s) % 7 ))
+on=$(( n < 5 ? n + 1 : 0 ))
+out=""
+for i in 1 2 3 4 5; do
+    if [ "$i" -le "$on" ]; then out+="<span foreground='#ff2a1f'>●</span>"
+    else out+="<span foreground='#423031'>●</span>"; fi
+    [ "$i" -lt 5 ] && out+="  "
+done
+echo "$out"

@@ -1,50 +1,64 @@
-/* CODE4U · GTK3 (Thunar, pavucontrol, diálogos) — encima de adw-gtk3-dark */
-@define-color theme_bg_color #0d0f24;
-@define-color theme_base_color #12153a;
-@define-color theme_fg_color #f2ead8;
-@define-color theme_text_color #f2ead8;
-@define-color theme_selected_bg_color #e33a8e;
-@define-color theme_selected_fg_color #f2ead8;
-@define-color insensitive_fg_color #6b79d6;
-@define-color borders #2a2f5e;
-@define-color accent_bg_color #e33a8e;
-@define-color accent_color #ff7cbd;
-@define-color accent_color #ff7cbd;
-@define-color accent_fg_color #f2ead8;
-@define-color window_bg_color #0d0f24;
-@define-color window_fg_color #f2ead8;
-@define-color view_bg_color #12153a;
-@define-color view_fg_color #f2ead8;
-@define-color headerbar_bg_color #0d0f24;
-@define-color headerbar_fg_color #f2ead8;
-@define-color headerbar_border_color #6b79d6;
-@define-color sidebar_bg_color #0d0f24;
-@define-color card_bg_color #12153a;
-@define-color card_fg_color #f2ead8;
-@define-color popover_bg_color #1b1f4a;
-@define-color popover_fg_color #f2ead8;
-@define-color dialog_bg_color #1b1f4a;
-@define-color dialog_fg_color #f2ead8;
+/* CODE4U · GTK3 (Nemo, Thunar, pavucontrol, diálogos) — encima de adw-gtk3-dark */
+@define-color theme_bg_color #1d1010;
+@define-color theme_base_color #261818;
+@define-color theme_fg_color #f8dcdc;
+@define-color theme_text_color #f8dcdc;
+@define-color theme_selected_bg_color #ffb2b7;
+@define-color theme_selected_fg_color #f8dcdc;
+@define-color insensitive_fg_color #f6b8a9;
+@define-color borders #423031;
+@define-color accent_bg_color #ffb2b7;
+@define-color accent_color #ffdadb;
+@define-color accent_color #ffdadb;
+@define-color accent_fg_color #f8dcdc;
+@define-color window_bg_color #1d1010;
+@define-color window_fg_color #f8dcdc;
+@define-color view_bg_color #261818;
+@define-color view_fg_color #f8dcdc;
+@define-color headerbar_bg_color #1d1010;
+@define-color headerbar_fg_color #f8dcdc;
+@define-color headerbar_border_color #f6b8a9;
+@define-color sidebar_bg_color #1d1010;
+@define-color card_bg_color #261818;
+@define-color card_fg_color #f8dcdc;
+@define-color popover_bg_color #2b1c1c;
+@define-color popover_fg_color #f8dcdc;
+@define-color dialog_bg_color #2b1c1c;
+@define-color dialog_fg_color #f8dcdc;
 @define-color destructive_bg_color #d8323c;
 @define-color success_bg_color #7fd6a8;
 @define-color warning_bg_color #f2c76b;
 
 * { border-radius: 0; }
-window, .background, headerbar, .titlebar { background-color: #0d0f24; color: #f2ead8; background-image: none; }
-headerbar { border-bottom: 1.5px solid rgba(107,121,214,.35); box-shadow: none; }
-.sidebar, placessidebar, .sidebar row, scrolledwindow.sidebar { background-color: #0d0f24; color: #aab4f2; }
-.sidebar row:selected { background-color: #1b1f4a; color: #f2ead8; box-shadow: inset 3px 0 #e33a8e; }
-.view, iconview, treeview.view, textview text, .thunar .standard-view { background-color: #12153a; color: #f2ead8; }
+window, .background, headerbar, .titlebar { background-color: #1d1010; color: #f8dcdc; background-image: none; }
+headerbar { border-bottom: 1.5px solid rgba(246,184,169,.35); box-shadow: none; }
+.sidebar, placessidebar, .sidebar row, scrolledwindow.sidebar { background-color: #1d1010; color: #dbc0c1; }
+.sidebar row:selected { background-color: #2b1c1c; color: #f8dcdc; box-shadow: inset 3px 0 #ffb2b7; }
+.view, iconview, treeview.view, textview text, .thunar .standard-view, .nemo-window .view { background-color: #261818; color: #f8dcdc; }
 .view:selected, iconview:selected, treeview.view:selected, .view:selected:focus {
-  background-color: rgba(227,58,142,.30); color: #f2ead8; }
-entry { background-color: #12153a; color: #f2ead8; border: 1.5px solid rgba(107,121,214,.55); box-shadow: none; }
-entry:focus { border-color: #e33a8e; }
-button { background-image: none; background-color: #1b1f4a; color: #f2ead8; border: 1.5px solid rgba(107,121,214,.35); box-shadow: none; text-shadow: none; }
-button:hover { border-color: #e33a8e; }
-button:checked, button.suggested-action { background-color: #e33a8e; border-color: #e33a8e; }
-statusbar, .thunar statusbar { color: #aab4f2; border-top: 1px dashed rgba(107,121,214,.35); }
-scale trough, progressbar trough { background-color: rgba(107,121,214,.35); }
-scale highlight, progressbar progress { background-image: none; background-color: #e33a8e; }
-menu, .menu, popover, .context-menu { background-color: #1b1f4a; color: #f2ead8; border: 1.5px solid #6b79d6; }
-menuitem:hover, modelbutton:hover { background-color: rgba(227,58,142,.25); }
-tooltip { background-color: #1b1f4a; border: 1.5px solid #6b79d6; }
+  background-color: rgba(255,178,183,.30); color: #f8dcdc; }
+entry { background-color: #261818; color: #f8dcdc; border: 1.5px solid rgba(246,184,169,.55); box-shadow: none; }
+entry:focus { border-color: #ffb2b7; }
+button { background-image: none; background-color: #2b1c1c; color: #f8dcdc; border: 1.5px solid rgba(246,184,169,.35); box-shadow: none; text-shadow: none; }
+button:hover { border-color: #ffb2b7; }
+button:checked, button.suggested-action { background-color: #ffb2b7; border-color: #ffb2b7; }
+statusbar, .thunar statusbar, .nemo-window statusbar { color: #dbc0c1; border-top: 1px dashed rgba(246,184,169,.35); }
+scale trough, progressbar trough { background-color: rgba(246,184,169,.35); }
+scale highlight, progressbar progress { background-image: none; background-color: #ffb2b7; }
+menu, .menu, popover, .context-menu { background-color: #2b1c1c; color: #f8dcdc; border: 1.5px solid #f6b8a9; }
+menuitem:hover, modelbutton:hover { background-color: rgba(255,178,183,.25); }
+tooltip { background-color: #2b1c1c; border: 1.5px solid #f6b8a9; }
+
+/* Nemo: barra de espacio ocupado bajo «Carpeta personal» y «Sistema de archivos» del panel lateral */
+.nemo-window .places-treeview {
+  -NemoPlacesTreeView-disk-full-bar-width: 5px;
+  -NemoPlacesTreeView-disk-full-bar-radius: 3px;
+  -NemoPlacesTreeView-disk-full-bottom-padding: 0px;
+  -NemoPlacesTreeView-disk-full-max-length: 150px;
+  -NemoPlacesTreeView-disk-full-bg-color: #423031;
+  -NemoPlacesTreeView-disk-full-fg-color: #ffb2b7;
+}
+.nemo-window .places-treeview:selected {
+  -NemoPlacesTreeView-disk-full-bg-color: #1d1010;
+  -NemoPlacesTreeView-disk-full-fg-color: #ffdadb;
+}

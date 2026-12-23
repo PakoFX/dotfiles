@@ -2,8 +2,8 @@
 configuration { font: "Titillium Web SemiBold 9"; show-icons: true; kb-cancel: "Escape,Super_L"; }
 
 * {
-  bg: #0d0f24f2; pane: #12153a; raise: #1b1f4a;
-  line: #6b79d6; dim: #aab4f2; fg: #f2ead8; accent: #e33a8e;
+  bg: #1d1010f2; pane: #261818; raise: #2b1c1c;
+  line: #f6b8a9; dim: #dbc0c1; fg: #f8dcdc; accent: #ffb2b7;
   background-color: transparent; text-color: @fg;
 }
 window {
@@ -13,12 +13,12 @@ window {
   padding: 16px;
 }
 mainbox { spacing: 12px; children: [ inputbar, listview ]; }
-inputbar { children: [ prompt, entry ]; spacing: 14px; padding: 0 0 10px 0; border: 0 0 1px dash 0; border-color: #6b79d659; }
+inputbar { children: [ prompt, entry ]; spacing: 14px; padding: 0 0 10px 0; border: 0 0 1px dash 0; border-color: #f6b8a959; }
 prompt { font: "Titillium Web Black 16"; text-color: @accent; }
-entry { placeholder: "buscar…"; placeholder-color: #aab4f280; vertical-align: 0.5; }
+entry { placeholder: "buscar…"; placeholder-color: #dbc0c180; vertical-align: 0.5; }
 listview { columns: 4; lines: 3; fixed-height: true; fixed-columns: true; spacing: 10px; scrollbar: false; flow: horizontal; }
 element { orientation: vertical; padding: 8px; spacing: 6px; border: 0 0 3px 0; border-color: transparent; }
 element-icon { size: 150px; horizontal-align: 0.5; }
 element-text { text-color: @dim; horizontal-align: 0.5; background-color: transparent; }
-element selected { background-color: #e33a8e33; border-color: @accent; }
+element selected { background-color: #ffb2b733; border-color: @accent; }
 element selected element-text { text-color: @fg; }

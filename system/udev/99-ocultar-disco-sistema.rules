@@ -1,0 +1,10 @@
+# Oculta en Nemo y demás exploradores el disco del sistema (ADATA LEGEND 900) y el lector de SD interno.
+# Solo afecta lo que muestran udisks/gvfs: no cambia cómo se montan /, /home ni /boot.
+SUBSYSTEM=="block", ENV{ID_SERIAL_SHORT}=="2P282918NNPJ", ENV{UDISKS_IGNORE}="1"
+# gvfs muestra los discos internos aunque estén ignorados; solo oculta los de otro "seat"
+SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_SERIAL_SHORT}=="2P282918NNPJ", ENV{ID_SEAT}="seat-oculto"
+# en NVMe udisks toma el "seat" del controlador (/dev/nvme0), no del disco
+SUBSYSTEM=="nvme", KERNEL=="nvme[0-9]*", ATTR{serial}=="2P282918NNPJ*", ENV{ID_SEAT}="seat-oculto"
+
+# Lector de tarjetas SD interno (Generic Mass-Storage 1908:0226): también oculto, con o sin tarjeta
+SUBSYSTEM=="block", ENV{ID_VENDOR_ID}=="1908", ENV{ID_MODEL_ID}=="0226", ENV{ID_PATH}=="pci-0000:08:00.3-usb-0:1.3:1.0-*", ENV{UDISKS_IGNORE}="1", ENV{ID_SEAT}="seat-oculto"

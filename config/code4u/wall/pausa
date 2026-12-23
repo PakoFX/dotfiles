@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+# Pausa o reanuda los fondos animados (mpvpaper, linux-wallpaperengine y los web).
+# En pausa se queda el último cuadro y el fondo no gasta CPU ni gráfica.
+#   pausa          → cambia (pausado ↔ animado) y avisa
+#   pausa aplicar  → vuelve a poner el estado que toca (lo llama wall/start al arrancar)
+#   pausa vigilar  → se queda escuchando a Hyprland y pausa solo el fondo de cada pantalla
+#                    donde haya una ventana sin transparencia (navegador, juego, etc.);
+#                    lo reanuda al cerrarla o cambiar de escritorio (autostart)
+import fcntl, json, os, re, select, signal, socket, subprocess, sys, time
+
+HOME = os.path.expanduser("~")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "code4u/fondos")
+ARCHIVO = os.path.join(STATE, "pausa")
+# vidrio.conf solo existe si se ajustó VIDRIO; si no, manda kitty.conf
+KITTY = [os.path.join(HOME, ".config/kitty", n) for n in ("vidrio.conf", "kitty.conf")]
+WEB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "web")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+CANDADO = os.path.join(RUN, "code4u-fondo-vigilante.lock")
+HYPR = os.path.join(RUN, "hypr", os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""))
+GRACIA = 6          # segundos que se deja correr un fondo recién abierto para que dibuje algo
+FLOTANTE = 0.5      # una ventana flotante solo cuenta si tapa al menos esta parte de la pantalla
+# eventos que no cambian qué ventanas se ven (el título de un video cambia a cada rato)
+IGNORAR = ("windowtitle", "activewindow>>", "activelayout", "openlayer", "closelayer", "urgent", "screencast")
+
+
+def pausado():
+    try:
+        return open(ARCHIVO).read().strip() == "si"
+    except OSError:
+        return False
+
+
+# ---------- procesos de fondo ----------
+def fondos():
+    """[(pid, argumentos)] de cada fondo animado que esté corriendo."""
+    out = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            args = open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        nombre = os.path.basename(args[0])
+        # el web es «python …/wall/web …»; un editor con ese archivo abierto no cuenta
+        web = nombre.startswith("python") and args[1:2] and os.path.realpath(args[1]) == WEB
+        if nombre in ("mpvpaper", "linux-wallpaperengine") or web:
+            out.append((int(pid), args))
+    return out
+
+
+def edad_y_estado(pid):
+    campos = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+    nacio = int(campos[19]) / os.sysconf("SC_CLK_TCK")
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - nacio, campos[0]
+
+
+def arbol(pid):
+    """El proceso y todos sus descendientes (WebKit dibuja en uno con sesión propia: el grupo no basta)."""
+    hijos = {}
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            padre = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError):
+            continue
+        hijos.setdefault(padre, []).append(int(p))
+    out = [pid]
+    for p in out:
+        out += hijos.get(p, [])
+    return out
+
+
+def senal(pid, sig):
+    for p in arbol(pid):
+        try:
+            os.kill(p, sig)
+        except ProcessLookupError:
+            pass
+
+
+# ---------- Hyprland ----------
+def hypr(orden):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(2)
+        s.connect(os.path.join(HYPR, ".socket.sock"))
+        s.sendall(orden.encode())
+        partes = []
+        while True:
+            b = s.recv(65536)
+            if not b:
+                return b"".join(partes).decode(errors="replace")
+            partes.append(b)
+
+
+def transparente(v):
+    if v["class"] == "kitty":       # su transparencia la pone kitty, no Hyprland
+        for ruta in KITTY:
+            try:
+                m = re.search(r"^background_opacity\s+([\d.]+)", open(ruta).read(), re.M)
+            except OSError:
+                continue
+            if m:
+                if float(m[1]) < 1:
+                    return True
+                break
+    prop = "opacity_fullscreen" if v["fullscreen"] >= 2 else "opacity"
+    try:
+        return float(hypr(f"getprop address:{v['address']} {prop}")) < 0.999
+    except ValueError:
+        return False
+
+
+def tapadas():
+    """(pantallas que existen, pantallas con una ventana sin transparencia, ¿hay flotantes a la vista?)."""
+    pantallas = json.loads(hypr("j/monitors"))
+    # visible = False: pestaña de un grupo que no es la que se está viendo
+    ventanas = [v for v in json.loads(hypr("j/clients"))
+                if v["mapped"] and not v["hidden"] and v.get("visible", True)]
+    out, flotantes = set(), []
+    for m in pantallas:
+        for esc in (m["activeWorkspace"], m["specialWorkspace"]):
+            if not esc["name"]:
+                continue
+            vis = [v for v in ventanas if v["workspace"]["name"] == esc["name"] and v["monitor"] == m["id"]]
+            vis = [v for v in vis if v["fullscreen"]] or vis      # la maximizada tapa a las demás
+            flotantes += [v for v in vis if v["floating"] and not v["fullscreen"]]
+            if any((not v["floating"] or v["fullscreen"]) and not transparente(v) for v in vis):
+                out.add(m["name"])
+    grandes = [v for v in flotantes if not transparente(v)]
+    for m in pantallas:              # una flotante puede quedar entre dos pantallas
+        an, al = m["width"] / m["scale"], m["height"] / m["scale"]
+        if m["transform"] % 2:
+            an, al = al, an
+        for v in grandes:
+            (x, y), (w, h) = v["at"], v["size"]
+            dx = min(x + w, m["x"] + an) - max(x, m["x"])
+            dy = min(y + h, m["y"] + al) - max(y, m["y"])
+            if dx > 0 and dy > 0 and dx * dy >= an * al * FLOTANTE:
+                out.add(m["name"])
+    return {m["name"] for m in pantallas}, out, bool(grandes)
+
+
+def ajustar(auto=True):
+    """Pone cada fondo como toca. Devuelve en cuántos segundos hay que volver a revisar (o None)."""
+    manual = pausado()
+    nombres, cubiertas, flotantes = tapadas() if auto and not manual else (set(), set(), False)
+    otra = 3 if flotantes else None      # Hyprland no avisa cuando una flotante cambia de tamaño
+    for pid, args in fondos():
+        suyas = {n for n in nombres if any(a == n or a.startswith(n + "=") for a in args)}
+        parar = manual or (bool(suyas) and suyas <= cubiertas)
+        try:
+            edad, estado = edad_y_estado(pid)
+            if parar and estado != "T":
+                if edad < GRACIA:
+                    otra = min(otra or GRACIA, GRACIA - edad + 0.1)
+                else:
+                    senal(pid, signal.SIGSTOP)
+            elif not parar and estado == "T":
+                senal(pid, signal.SIGCONT)
+        except (OSError, IndexError):
+            pass                     # se cerró mientras tanto
+    return otra
+
+
+# ---------- vigilante ----------
+def conectar():
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(os.path.join(HYPR, ".socket2.sock"))
+    except OSError:
+        sys.exit(0)                  # Hyprland ya no está
+    return s
+
+
+def vigilar():
+    f = open(CANDADO, "a+")
+    lee, escribe = socket.socketpair()
+    lee.setblocking(False)
+    escribe.setblocking(False)
+    signal.set_wakeup_fd(escribe.fileno(), warn_on_full_buffer=False)
+    signal.signal(signal.SIGUSR1, lambda *_: None)      # «revisa otra vez»
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    for _ in range(5):               # avisar_vigilante() toca el candado un instante
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            time.sleep(0.05)
+    else:
+        return                       # ya hay uno
+    f.truncate(0)
+    f.write(str(os.getpid()))
+    f.flush()
+    ev = conectar()
+    resto, revisar = b"", time.monotonic()
+    try:
+        while True:
+            espera = None if revisar is None else max(0, revisar - time.monotonic())
+            listos = select.select([ev, lee], [], [], espera)[0]
+            pronto = False
+            if lee in listos:
+                lee.recv(4096)
+                pronto = True
+            if ev in listos:
+                datos = ev.recv(65536)
+                if not datos:        # Hyprland se cerró, o soltó la conexión por ir atrasada
+                    ev.close()
+                    time.sleep(1)
+                    ev = conectar()  # si ya no existe, error y se termina
+                    resto, revisar = b"", time.monotonic()
+                    continue
+                *lineas, resto = (resto + datos).split(b"\n")
+                pronto = pronto or any(not l.decode(errors="replace").startswith(IGNORAR) for l in lineas)
+            ahora = time.monotonic()
+            if pronto:               # junta los eventos que llegan en ráfaga
+                revisar = min(revisar or ahora + 0.25, ahora + 0.25)
+            elif revisar is not None and ahora >= revisar:
+                try:
+                    otra = ajustar()
+                except (OSError, ValueError, KeyError):
+                    otra = 2         # Hyprland ocupado: intentar de nuevo
+                revisar = None if otra is None else time.monotonic() + otra
+    finally:
+        ajustar(auto=False)          # sin vigilante no se queda nada congelado
+
+
+def avisar_vigilante():
+    """True si hay un vigilante corriendo (y ya se le pidió revisar)."""
+    try:
+        with open(CANDADO) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return False         # nadie tiene el candado
+            except BlockingIOError:
+                pid = int(f.read())
+                if b"vigilar" in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0"):
+                    os.kill(pid, signal.SIGUSR1)
+                return True          # si apenas está arrancando, revisa él solo
+    except (OSError, ValueError):
+        return False
+
+
+def aplicar():
+    if avisar_vigilante():
+        return
+    otra = ajustar(auto=False)
+    if otra:
+        time.sleep(otra)
+        if not avisar_vigilante():   # pudo arrancar mientras tanto
+            ajustar(auto=False)
+
+
+if __name__ == "__main__":
+    modo = sys.argv[1] if len(sys.argv) > 1 else ""
+    if modo == "vigilar":
+        vigilar()
+    elif modo == "aplicar":
+        aplicar()
+    else:
+        nuevo = not pausado()
+        os.makedirs(STATE, exist_ok=True)
+        with open(ARCHIVO, "w") as f:
+            f.write("si\n" if nuevo else "no\n")
+        subprocess.run(["notify-send", "-a", "CODE4U", "Fondo en pausa" if nuevo else "Fondo animado",
+                        "Se queda la imagen quieta y no gasta CPU ni gráfica (menos calor)." if nuevo
+                        else "El fondo vuelve a moverse (se pausa solo detrás de ventanas sin transparencia)."],
+                       capture_output=True)
+        aplicar()

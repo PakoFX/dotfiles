@@ -1,0 +1,103 @@
+/* App de Ajustes. Colores de la paleta CODE4U: `wall/theme` los cambia por los del fondo
+   (plantilla en ~/dotfiles/.plantillas-tema). */
+window.ajustes {
+  background: #1d1010;
+  color: #f8dcdc;
+  font-family: "Titillium Web", sans-serif;
+  font-size: 14px;
+}
+
+/* ---------- menú lateral */
+.lado { background: #1d1010; border-right: 1px solid #362627; padding: 18px 10px 10px; min-width: 230px; }
+.marca { font-size: 12px; font-weight: 900; letter-spacing: 3px; color: #ffb2b7; margin: 0 8px 4px; }
+.lado entry, .lado searchentry {
+  background: #2b1c1c; border: 1px solid transparent; border-radius: 10px; box-shadow: none;
+  color: #f8dcdc; min-height: 34px; padding: 0 10px; margin: 0 2px 4px;
+}
+.lado searchentry:focus-within { border-color: #f6b8a9; }
+list.menu { background: transparent; }
+list.menu > row { border-radius: 10px; padding: 9px 12px; margin: 1px 0; color: #dbc0c1; }
+list.menu > row:hover { background: #2b1c1c; color: #f8dcdc; }
+list.menu > row:selected { background: #2b1c1c; color: #f8dcdc; box-shadow: inset 3px 0 #ffb2b7; }
+.icono { font-family: "JetBrainsMono Nerd Font"; font-size: 17px; min-width: 22px; }
+list.menu > row:selected .icono { color: #ffb2b7; }
+.menu-txt { font-weight: 600; }
+
+/* ---------- página */
+.pagina { padding: 26px 34px 34px; }
+.pag-titulo { font-size: 26px; font-weight: 900; }
+.pag-desc { color: #dbc0c1; font-size: 14px; margin-top: -10px; }
+.grupo-titulo { font-size: 11px; font-weight: 900; letter-spacing: 2px; color: #dbc0c1; margin: 4px 0 -10px 4px; }
+.grupo { background: #2b1c1c; border-radius: 12px; }
+.fila { padding: 12px 16px; border-bottom: 1px solid #1d1010; min-height: 36px; }
+.grupo > .fila:last-child { border-bottom: none; }
+.fila-titulo { font-weight: 600; font-size: 15px; }
+.fila-desc { color: #dbc0c1; font-size: 12px; }
+.valor { color: #dbc0c1; font-weight: 600; }
+.valor-grande { font-size: 18px; font-weight: 700; }
+.vacio { color: #dbc0c1; padding: 16px; }
+.nota { color: #dbc0c1; font-size: 12px; margin: -6px 4px 0; }
+.tecla {
+  font-family: "JetBrainsMono Nerd Font"; font-size: 12px; font-weight: 700;
+  background: #1d1010; border-radius: 6px; padding: 4px 10px; color: #f8dcdc;
+  border-bottom: 2px solid #423031;
+}
+
+/* ---------- controles */
+button.primario {
+  background: #ffb2b7; color: #1d1010; border: none; box-shadow: none;
+  border-radius: 10px; min-height: 34px; padding: 0 16px; font-weight: 700;
+}
+button.primario:hover { background: #ffdadb; }
+button.secundario {
+  background: #362627; color: #f8dcdc; border: none; box-shadow: none; border-radius: 10px;
+  min-height: 34px; padding: 0 16px; font-weight: 600;
+}
+button.secundario:hover { background: #423031; }
+button:disabled { opacity: 0.45; }
+
+switch { background: #362627; border: none; border-radius: 14px; }
+switch:checked { background: #ffb2b7; }
+switch > slider { background: #f8dcdc; border: none; box-shadow: none; border-radius: 12px; }
+
+scale trough { background: #362627; border: none; border-radius: 4px; min-height: 6px; }
+scale highlight { background: #ffb2b7; border-radius: 4px; }
+scale slider { background: #f8dcdc; border: none; box-shadow: none; min-width: 16px; min-height: 16px; border-radius: 8px; }
+
+.selector { background: #1d1010; border-radius: 10px; padding: 3px; }
+.selector button {
+  background: transparent; border: none; box-shadow: none; color: #dbc0c1;
+  border-radius: 8px; padding: 4px 14px; min-height: 28px; font-weight: 700;
+}
+.selector button:hover { color: #f8dcdc; }
+.selector button:checked { background: #ffb2b7; color: #1d1010; }
+
+dropdown > button {
+  background: #362627; color: #f8dcdc; border: none; box-shadow: none; border-radius: 10px;
+  min-height: 34px; padding: 0 12px;
+}
+dropdown > button:hover { background: #423031; }
+popover > contents { background: #2b1c1c; color: #f8dcdc; border: 1px solid #423031; border-radius: 12px; }
+popover listview { background: transparent; }
+popover listview > row { border-radius: 8px; padding: 6px 10px; }
+popover listview > row:hover, popover listview > row:selected { background: #362627; }
+popover entry, popover searchentry { background: #1d1010; color: #f8dcdc; border-radius: 8px; border: none; box-shadow: none; }
+
+.fila entry {
+  background: #1d1010; border: 1px solid transparent; border-radius: 10px; box-shadow: none;
+  color: #f8dcdc; min-height: 34px; padding: 0 12px; min-width: 240px;
+}
+.fila entry:focus-within { border-color: #f6b8a9; }
+
+scrollbar { background: transparent; border: none; }
+scrollbar slider { background: #423031; border-radius: 6px; min-width: 6px; }
+
+/* Puntero */
+.estilos { background: transparent; }
+.estilos > flowboxchild {
+  background: #362627; border: 2px solid transparent; border-radius: 10px; padding: 12px 10px; margin: 4px;
+}
+.estilos > flowboxchild:hover { background: #423031; }
+.estilos > flowboxchild:selected { background: #423031; border-color: #ffb2b7; }
+.estilos label { font-weight: 600; }
+.figura { background: #362627; border-radius: 10px; padding: 6px; }

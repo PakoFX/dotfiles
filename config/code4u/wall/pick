@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # CODE4U · selector de fondos (SUPER + CTRL + W).
-#   1) ¿Qué pantalla? (cada monitor, "las dos"), sonido, vidrio, colores o buscar en Steam
+#   1) ¿Qué pantalla? (cada monitor, "las dos"), sonido, vidrio o buscar en Steam
 #   2) Cuadrícula con vista previa: el de CODE4U + los del Workshop de Wallpaper Engine
 # Guarda la elección en ~/.local/state/code4u/fondos/ y la aplica con wall/start.
 import json, os, subprocess, sys
@@ -48,7 +48,7 @@ def monitors():
     """[(nombre, etiqueta)], la principal (externa) primero; los espejos no cuentan."""
     try:
         mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
-    except ValueError:
+    except (OSError, ValueError):
         return []
     out = []
     for m in mons:
@@ -83,6 +83,27 @@ def sound_menu():
         write("volumen", levels[ch])
     else:
         write("sonido", "principal" if todas else "todas")
+    return True
+
+
+def fps_menu():
+    """Cuadros por segundo de las escenas: menos = menos calor. Los videos y los web no cambian."""
+    fps = read("fps", "30")
+    try:
+        mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
+    except (OSError, ValueError):
+        mons = []
+    hz = {min(360, round(m["refreshRate"])) for m in mons if not m.get("disabled")}   # más que eso no se puede ver
+    notas = {10: "mínimo, se nota a saltos", 15: "poco calor", 20: "menos calor", 30: "normal",
+             45: "más fluido", 60: "muy fluido, más calor"}
+    levels = {str(n): notas.get(n, "máximo de una pantalla, mucho calor")
+              for n in sorted({n for n in notas if n <= max(hz, default=60)} | hz, reverse=True)}
+    normal = min(levels, key=lambda l: abs(int(l) - 30))   # 30, o lo más cercano si la pantalla no llega
+    entries = [f"󰓅  {l} POR SEGUNDO  ·  {d}" + ("   ●" if l == fps else "") for l, d in levels.items()]
+    ch = rofi(entries, "FLUIDEZ", LIST, list(levels).index(fps) if fps in levels else list(levels).index(normal))
+    if ch is None or list(levels)[ch] == fps:
+        return False
+    write("fps", list(levels)[ch])
     return True
 
 
@@ -140,10 +161,12 @@ def main():
     targets.append("vidrio")
     entries.append(f"󰂵  VIDRIO  ·  opacidad {glass['opacidad']}%  ·  "
                    f"{'con' if glass['blur'] == 'on' else 'sin'} desenfoque")
-    colores = os.path.join(os.path.dirname(STATE), "colores")
-    colores_on = os.path.exists(colores) and open(colores).read().strip() == "on"
-    targets.append("colores")
-    entries.append(f"󰏘  COLORES SEGÚN EL FONDO  ·  {'sí' if colores_on else 'no (tema CODE4U)'}")
+    targets.append("pausa")
+    entries.append("󰐊  ANIMACIÓN  ·  en pausa (reanudar)" if read("pausa", "no") == "si"
+                   else "󰏤  ANIMACIÓN  ·  pausar (menos calor y batería)")
+    if any(r[1] == "scene" for r in rows):
+        targets.append("fps")
+        entries.append(f"󰓅  FLUIDEZ  ·  escenas a {read('fps', '30')} cuadros por segundo")
     targets.append("steam")
     entries.append("󰓓  BUSCAR MÁS EN STEAM")
 
@@ -162,11 +185,11 @@ def main():
     if target == "vidrio":
         vidrio_menu()
         return
-    if target == "colores":
-        subprocess.run([os.path.join(HERE, "theme"), "off" if colores_on else "on"])
+    if target == "pausa":
+        subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "pausa")])
         return
-    if target == "sonido":
-        if sound_menu():
+    if target in ("sonido", "fps"):
+        if (sound_menu if target == "sonido" else fps_menu)():
             os.execv(os.path.join(HERE, "start"), ["start"])
         return
 

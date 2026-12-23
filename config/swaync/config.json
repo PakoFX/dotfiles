@@ -44,7 +44,7 @@
     "dnd":    { "text": "NO MOLESTAR" },
     "mpris":  { "autohide": true, "show-album-art": "always", "loop-carousel": false },
     "volume": { "label": "VOL", "show-per-app": false },
-    "backlight": { "label": "LUZ", "device": "intel_backlight" },
+    "backlight": { "label": "LUZ", "device": "amdgpu_bl1" },
     "notifications": { "vexpand": true }
   }
 }

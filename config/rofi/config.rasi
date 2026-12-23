@@ -1,14 +1,14 @@
-/* CODE4U · rofi — explorador de archivos (SUPER) */
+/* rofi — lanzador / archivos / ventanas (SUPER) */
 configuration {
   modi: "drun,filebrowser,window";
   drun-display-format: "{name}";
   kb-mode-next: "Control+Tab";
   kb-mode-previous: "Control+ISO_Left_Tab";
-  font: "MartianMono Nerd Font 11";
+  font: "Titillium Web SemiBold 12";
   show-icons: true;
   icon-theme: "Papirus-code4u";
   display-filebrowser: "ARCHIVOS";
-  display-drun: "SALIDAS";
+  display-drun: "APPS";
   display-window: "VENTANAS";
   filebrowser {
     directory: "~";
@@ -21,9 +21,9 @@ configuration {
 }
 
 * {
-  bg: #0d0f24f2; pane: #12153a; raise: #1b1f4a;
-  line: #6b79d6; dim: #aab4f2; fg: #f2ead8;
-  accent: #e33a8e; neon: #ff7cbd;
+  bg: #1d1010f2; pane: #261818; raise: #2b1c1c;
+  line: #f6b8a9; dim: #dbc0c1; fg: #f8dcdc;
+  accent: #ffb2b7; neon: #ffdadb;
   background-color: transparent;
   text-color: @fg;
 }
@@ -39,38 +39,38 @@ window {
 mainbox { spacing: 12px; children: [ inputbar, message, listview, mode-switcher ]; }
 
 inputbar {
-  text-color: #f2ead8;
+  text-color: #f8dcdc;
   background-color: @pane;
-  border: 1.5px; border-color: #6b79d68c;
+  border: 1.5px; border-color: #f6b8a98c;
   padding: 9px 12px;
   spacing: 10px;
   children: [ textbox-l, textbox-sep, entry, textbox-r ];
 }
-prompt { text-color: @accent; font: "Anton 13"; }
+prompt { text-color: @accent; font: "Titillium Web Black 13"; }
 textbox-sep { expand: false; str: "❯"; text-color: @accent; }
 textbox-l, textbox-r { expand: true; str: ""; }
-entry { expand: false; width: 18em; text-color: #f2ead8; placeholder: "¿qué buscas?"; placeholder-color: @line; cursor-color: @accent; }
+entry { expand: false; width: 18em; text-color: #f8dcdc; placeholder: "buscar…"; placeholder-color: @line; cursor-color: @accent; }
 
 listview {
   lines: 9;
   columns: 1;
   spacing: 0;
-  border: 1.5px; border-color: #6b79d659;
+  border: 1.5px; border-color: #f6b8a959;
   scrollbar: false;
   fixed-height: true;
 }
-element { padding: 7px 12px; spacing: 10px; text-color: @dim; border: 0 0 1px dash 0; border-color: #6b79d640; }
+element { padding: 7px 12px; spacing: 10px; text-color: @dim; border: 0 0 1px dash 0; border-color: #f6b8a940; }
 element-icon { size: 18px; }
-element-text { text-color: inherit; highlight: bold underline #ff7cbd; vertical-align: 0.5; }
-element normal.normal, element alternate.normal { background-color: transparent; text-color: #aab4f2; }
+element-text { text-color: inherit; highlight: bold underline #ffdadb; vertical-align: 0.5; }
+element normal.normal, element alternate.normal { background-color: transparent; text-color: #dbc0c1; }
 element normal.active, element alternate.active { background-color: transparent; text-color: #6bc9d6; }
 element normal.urgent, element alternate.urgent { background-color: transparent; text-color: #d8323c; }
-element selected.active, element selected.urgent { background-color: #e33a8e24; text-color: #f2ead8; }
-element selected.normal { background-color: #e33a8e24; text-color: @fg; border: 0 0 1px dash 3px; border-color: @accent; }
+element selected.active, element selected.urgent { background-color: #ffb2b724; text-color: #f8dcdc; }
+element selected.normal { background-color: #ffb2b724; text-color: @fg; border: 0 0 1px dash 3px; border-color: @accent; }
 
-message { border: 1.5px; border-color: #6b79d659; padding: 6px 10px; }
+message { border: 1.5px; border-color: #f6b8a959; padding: 6px 10px; }
 textbox { text-color: @dim; }
 
 mode-switcher { spacing: 0; }
-button { padding: 5px; background-color: transparent; text-color: @dim; border: 0 0 2px 0; border-color: transparent; font: "MartianMono Nerd Font 8"; }
-button selected { background-color: #e33a8e24; text-color: @fg; border-color: @accent; }
+button { padding: 5px; background-color: transparent; text-color: @dim; border: 0 0 2px 0; border-color: transparent; font: "Titillium Web Bold 9"; }
+button selected { background-color: #ffb2b724; text-color: @fg; border-color: @accent; }

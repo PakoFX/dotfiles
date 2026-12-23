@@ -10,7 +10,7 @@ if pgrep -x wf-recorder >/dev/null; then
 fi
 DIR="$(xdg-user-dir VIDEOS)/Grabaciones"; mkdir -p "$DIR"
 FILE="$DIR/Grabacion_$(date +%F_%H%M%S).mp4"
-GEO=$(slurp 2>/dev/null) || GEO=""
+GEO=$(slurp -b 1d101088 -c ffb2b7ff -s ffb2b71a -w 2 2>/dev/null) || GEO=""
 if [ "${1:-}" = mic ]; then AUD="$(pactl get-default-source)"; else AUD="$(pactl get-default-sink).monitor"; fi
 ARGS=(-f "$FILE" --audio="$AUD")
 [ -n "$GEO" ] && ARGS+=(-g "$GEO") || ARGS+=(-o "$(hyprctl monitors -j | python3 -c 'import json,sys;print(next(m["name"] for m in json.load(sys.stdin) if m["focused"]))')")

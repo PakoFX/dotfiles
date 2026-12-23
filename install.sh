@@ -38,6 +38,11 @@ link(){ # link <origen en el repo> <destino>
 if [ $PKGS = 1 ]; then
   say "Paquetes (pacman + AUR)"
   command -v yay >/dev/null || { echo "Falta yay: https://github.com/Jguer/yay"; exit 1; }
+  if ! grep -q '^\[multilib\]' /etc/pacman.conf; then   # Steam y drivers de 32 bits
+    say "Activando multilib en /etc/pacman.conf"
+    sudo sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
+    sudo pacman -Sy
+  fi
   yay -S --needed - < "$DOTS/packages/pacman.txt"
   yay -S --needed - < "$DOTS/packages/aur.txt"
 fi
@@ -52,7 +57,7 @@ for d in "$DOTS"/config/*; do
   esac
 done
 link "$DOTS/home/.zshrc" "$HOME/.zshrc"
-for f in "$DOTS"/home/.local/share/applications/*.desktop; do   # lanzadores (Fondos de pantalla)
+for f in "$DOTS"/home/.local/share/applications/*.desktop; do   # lanzadores con icono cambiado
   link "$f" "$HOME/.local/share/applications/$(basename "$f")"
 done
 
@@ -84,6 +89,8 @@ if command -v gsettings >/dev/null; then
   gsettings set org.gnome.desktop.interface icon-theme Papirus-code4u
   gsettings set org.gnome.desktop.interface cursor-theme code4u
   gsettings set org.gnome.desktop.interface cursor-size 24
+  # si ya elegiste otro puntero en Ajustes → Puntero, se respeta
+  [ -f "$HOME/.local/state/code4u/puntero" ] && "$DOTS/config/code4u/puntero/puntero" aplicar || true
   gsettings set org.gnome.desktop.interface font-name 'Noto Sans 10'
   gsettings set org.gnome.desktop.interface monospace-font-name 'MartianMono Nerd Font 10'
 fi
@@ -99,6 +106,10 @@ fi
 if [ $SYS = 1 ]; then
   say "Sistema (sudo): greetd, servicios, teclado latam"
   sudo install -m644 "$DOTS/system/greetd/config.toml" /etc/greetd/config.toml
+  sudo install -Dm644 "$DOTS/system/udev/90-code4u-gpus.rules" /etc/udev/rules.d/90-code4u-gpus.rules
+  sudo install -Dm644 "$DOTS/system/udev/91-code4u-fans.rules" /etc/udev/rules.d/91-code4u-fans.rules
+  sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=drm && sudo udevadm trigger --subsystem-match=hwmon
+  sudo systemctl enable --now bluetooth
   sudo systemctl enable greetd
   sudo systemctl enable --now fstrim.timer paccache.timer power-profiles-daemon docker
   sudo usermod -aG docker "$USER"

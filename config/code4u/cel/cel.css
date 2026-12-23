@@ -1,0 +1,64 @@
+/* Panel CEL de la barra · estilo «cronometraje» (igual que BT y el reloj).
+   Fondo y textos son la paleta de CODE4U: `wall/theme` los cambia por los del fondo
+   (plantilla en ~/dotfiles/.plantillas-tema). El rojo #d8323c es fijo: el único acento. */
+window.cel { background: transparent; }
+
+.tarjeta {
+  background: #1d1010;
+  border: 1px solid #423031;
+  border-top: 3px solid #d8323c;
+  border-radius: 2px;
+  padding: 14px 18px 18px;
+  color: #f8dcdc;
+  font-family: "Titillium Web", sans-serif;
+  font-size: 14px;
+  min-width: 380px;
+}
+
+.titulo {
+  font-size: 11px; font-weight: 900; letter-spacing: 3px; color: #f8dcdc;
+  border-left: 3px solid #d8323c; padding-left: 8px;
+}
+.seccion, .mini-titulo { font-size: 10px; font-weight: 900; letter-spacing: 2px; color: #dbc0c1; }
+.sub { font-size: 12px; color: #dbc0c1; }
+.vacio { color: #dbc0c1; font-size: 13px; padding: 4px 2px; }
+.aviso { font-size: 12px; color: #f8dcdc; background: #2b1c1c; border-left: 3px solid #d8323c; border-radius: 2px; padding: 6px 10px; }
+.aviso.ok { border-left-color: #dbc0c1; }
+
+/* el cel: ícono, nombre, batería grande a la derecha */
+.cel-fila { background: #2b1c1c; border-radius: 2px; padding: 10px 12px; border-left: 3px solid transparent; }
+.cel-fila.activa { border-left-color: #d8323c; }
+.cel-icono { font-family: "JetBrainsMono Nerd Font"; font-size: 26px; color: #dbc0c1; min-width: 34px; }
+.cel-fila.activa .cel-icono { color: #f8dcdc; }
+.nombre { font-weight: 700; font-size: 15px; }
+.bateria { font-size: 24px; font-weight: 900; }
+.bateria.baja { color: #d8323c; }
+
+/* botones grandes de acción, en cuadrícula de 2 */
+button.accion {
+  background: #2b1c1c; color: #f8dcdc; border: none; box-shadow: none; border-radius: 2px;
+  padding: 12px 6px; border-bottom: 2px solid transparent;
+}
+button.accion:hover { background: #362627; border-bottom-color: #d8323c; }
+button.accion:disabled { color: #423031; }
+.accion-icono { font-family: "JetBrainsMono Nerd Font"; font-size: 22px; }
+.accion-texto { font-size: 12px; font-weight: 700; }
+
+.musica { background: #2b1c1c; border-radius: 2px; padding: 8px 8px 8px 12px; }
+
+button.primario {
+  background: #d8323c; color: #ffffff; border: none; box-shadow: none;
+  border-radius: 2px; min-height: 30px; padding: 0 16px; font-weight: 900; letter-spacing: 1px;
+}
+button.primario:hover { background: #e8505a; }
+button.secundario {
+  background: transparent; color: #dbc0c1; border: none; box-shadow: none; border-radius: 2px;
+  padding: 0 10px; font-weight: 700; min-height: 26px; font-size: 12px;
+}
+button.secundario:hover { color: #d8323c; background: #362627; }
+button.icono {
+  font-family: "JetBrainsMono Nerd Font"; font-size: 16px;
+  background: transparent; border: none; box-shadow: none; color: #f8dcdc; min-width: 32px; min-height: 32px; border-radius: 2px;
+}
+button.icono:hover { color: #d8323c; background: #362627; }
+spinner { color: #dbc0c1; }

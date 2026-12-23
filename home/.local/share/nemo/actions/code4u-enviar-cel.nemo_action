@@ -1,0 +1,9 @@
+[Nemo Action]
+Active=true
+Name=Enviar al cel (Wi-Fi)
+Comment=Manda los archivos seleccionados a tu teléfono con KDE Connect (más rápido que Bluetooth)
+Exec=sh -c '"$HOME/.config/code4u/cel/cel" enviar "$@"' sh %F
+Icon-Name=phone
+Selection=notnone
+Extensions=nodirs;
+Quote=double

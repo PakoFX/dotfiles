@@ -1,8 +1,8 @@
 -- CODE4U · markdown de primera: render bonito, imágenes en kitty, ortografía es+en
 local P = {
-  dark = "#12153a", hi = "#1b1f4a", dim = "#2a2f5e",
-  fg = "#f2ead8", mag = "#e33a8e", pink = "#ff7cbd", blue = "#6b79d6",
-  cyan = "#6bc9d6", green = "#7fd6a8", yellow = "#f2c76b", orange = "#f2b0c9",
+  dark = "#261818", hi = "#2b1c1c", dim = "#423031",
+  fg = "#f8dcdc", mag = "#ffb2b7", pink = "#ffdadb", blue = "#f6b8a9",
+  cyan = "#6bc9d6", green = "#7fd6a8", yellow = "#f2c76b", orange = "#ffdadb",
 }
 
 local function hl()

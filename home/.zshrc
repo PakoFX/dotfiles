@@ -67,14 +67,35 @@ if command -v eza >/dev/null; then
   alias ls='eza --icons --group-directories-first' ll='eza -l --icons --git --group-directories-first' la='eza -la --icons --git' lt='eza --tree --level=2 --icons'
 fi
 command -v bat >/dev/null && alias cat='bat -pp' && export BAT_THEME=base16
-alias v=nvim vim=nvim lg=lazygit zj="zellij attach -c code4u" ff=fastfetch
+alias v=nvim vim=nvim lg=lazygit zj="zellij attach -c code4u"
 alias pacs='sudo pacman -S' pacu='sudo pacman -Syu' pacr='sudo pacman -Rns'
 
 # ---------- prompt ----------
 if [[ $TERM != linux ]] && command -v starship >/dev/null; then eval "$(starship init zsh)"
 else PROMPT=$'%F{#7fd6a8}%n%F{#aab4f2}@%F{#6b79d6}code4u %F{#aab4f2}%~\n%(?.%F{#e33a8e}.%F{#d8323c})❯%f '; fi
 
-[[ -o interactive ]] && [[ -z "$ZELLIJ$ZELLIJ_SESSION_NAME" ]] && [[ "$(ps -o comm= -p $PPID)" != zellij* ]] && command -v fastfetch >/dev/null && fastfetch
+# fastfetch con un comodín de Balatro al azar (~/.config/fastfetch/balatro, ver balatro-gen)
+ff() {
+  local cards=(~/.config/fastfetch/balatro/*.ansi(N))
+  if (( ${#cards} )); then
+    local card=${cards[$(( RANDOM % ${#cards} + 1 ))]}
+    BALATRO_CARD=${${card:t:r}//_/ } fastfetch --logo-type file-raw --logo "$card" "$@"
+  else
+    fastfetch "$@"
+  fi
+}
+[[ -o interactive ]] && [[ -z "$ZELLIJ$ZELLIJ_SESSION_NAME" ]] && [[ "$(ps -o comm= -p $PPID)" != zellij* ]] && command -v fastfetch >/dev/null && ff
+
+# espacio libre en el disco, estilo Windows
+disco() {
+  df -BG --output=avail,size /home / | awk '
+    NR == 2 { printf "Tus archivos: %d GB libres de %d GB\n", $1, $2 }
+    NR == 3 { printf "Sistema:      %d GB libres de %d GB\n", $1, $2 }'
+}
 
 # yazi: `y` abre el explorador y al salir te deja en la carpeta donde estabas
 y(){ local t; t=$(mktemp); yazi "$@" --cwd-file="$t"; local d; d=$(<"$t"); [ -n "$d" ] && [ "$d" != "$PWD" ] && cd -- "$d"; rm -f -- "$t"; }
+
+
+# Added by Antigravity CLI installer
+export PATH="/home/pakofx/.local/bin:$PATH"

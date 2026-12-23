@@ -2,18 +2,18 @@ gui:
   nerdFontsVersion: "3"
   border: single
   theme:
-    activeBorderColor: ["#e33a8e", bold]
-    inactiveBorderColor: ["#2a2f5e"]
-    searchingActiveBorderColor: ["#ff7cbd", bold]
-    optionsTextColor: ["#6b79d6"]
-    selectedLineBgColor: ["#1b1f4a"]
-    inactiveViewSelectedLineBgColor: ["#12153a"]
-    defaultFgColor: ["#f2ead8"]
+    activeBorderColor: ["#ffb2b7", bold]
+    inactiveBorderColor: ["#423031"]
+    searchingActiveBorderColor: ["#ffdadb", bold]
+    optionsTextColor: ["#f6b8a9"]
+    selectedLineBgColor: ["#2b1c1c"]
+    inactiveViewSelectedLineBgColor: ["#261818"]
+    defaultFgColor: ["#f8dcdc"]
     unstagedChangesColor: ["#d8323c"]
-    cherryPickedCommitBgColor: ["#6b79d6"]
-    cherryPickedCommitFgColor: ["#0d0f24"]
+    cherryPickedCommitBgColor: ["#f6b8a9"]
+    cherryPickedCommitFgColor: ["#1d1010"]
     markedBaseCommitBgColor: ["#f2c76b"]
-    markedBaseCommitFgColor: ["#0d0f24"]
+    markedBaseCommitFgColor: ["#1d1010"]
 git:
   # delta con el tema CODE4U (si no está instalado, diff normal)
   pagers:

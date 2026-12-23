@@ -7,9 +7,9 @@
 # Siempre: guarda en ~/Imágenes/Capturas, copia al portapapeles, suena y avisa.
 set -u
 DIR="$(xdg-user-dir PICTURES)/Capturas"; mkdir -p "$DIR"
-FILE="$DIR/CODE4U_$(date +%F_%H%M%S).png"
+FILE="$DIR/Captura_$(date +%F_%H%M%S).png"
 SFX="$HOME/.config/code4u/sfx/play"
-slurp_c4(){ slurp -b 0d0f2488 -c e33a8eff -s e33a8e1a -w 2 -B 0d0f2400 "$@"; }
+slurp_c4(){ slurp -b 1d101088 -c ffb2b7ff -s ffb2b71a -w 2 -B 1d101000 "$@"; }
 
 case "${1:-region}" in
   region|edit) GEO=$(slurp_c4) || exit 0; sleep 0.15; grim -g "$GEO" "$FILE" ;;   # espera a que se quite el overlay

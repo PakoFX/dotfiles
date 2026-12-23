@@ -81,7 +81,7 @@ uv run --with numpy --with pillow python render.py ~/.config/hypr/wall/code4u-lo
 ~/.config/code4u/wall/start static   # fondo fijo (ahorra batería)
 ```
 
-Con `intel-media-driver` (VA-API) consume ~6 % de un núcleo.
+Con VA-API de mesa (AMD) consume ~6 % de un núcleo.
 
 ## Fondos de Wallpaper Engine
 

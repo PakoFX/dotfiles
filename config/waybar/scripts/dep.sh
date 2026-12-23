@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
-# Tablero de salidas: DEP 03:14  SÁB 15 NOV  ON TIME
-t=$(date +%H:%M)
-d=$(LC_TIME=es_MX.UTF-8 date +"%a %-d %b" | tr -d '.' | tr '[:lower:]' '[:upper:]' | sed 's/Á/Á/')
+# Centro de la barra: SÁB 15 NOV · punto de color (bandera de la pista). La hora es reloj barra.
+# La bandera depende de la batería: verde = pista libre, amarilla = batería baja,
+# roja = batería crítica, a cuadros = conectado y al 100 %.
+d=$(LC_TIME=es_MX.UTF-8 date +"%a %-d %b" | tr -d '.' | tr '[:lower:]' '[:upper:]')
 full=$(LC_TIME=es_MX.UTF-8 date +"%A %-d de %B %Y")
-printf '{"text":"<span size=\\"7pt\\" foreground=\\"#aab4f2\\" letter_spacing=\\"2400\\">DEP</span>  <span font_family=\\"Anton\\" size=\\"15pt\\" letter_spacing=\\"1800\\">%s</span>  <span letter_spacing=\\"1000\\">%s</span>  <span size=\\"7pt\\" foreground=\\"#7fd6a8\\" letter_spacing=\\"2000\\"> ON TIME </span>","tooltip":"%s"}\n' "$t" "$d" "$full"
+cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1)
+st=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -1)
+flag="PISTA LIBRE"; col="#7fd6a8"; cls="verde"
+if [ -n "$cap" ]; then
+  if [ "$st" = Discharging ] && [ "$cap" -le 10 ]; then flag="BANDERA ROJA"; col="#d8323c"; cls="roja"
+  elif [ "$st" = Discharging ] && [ "$cap" -le 25 ]; then flag="BANDERA AMARILLA"; col="#f2c76b"; cls="amarilla"
+  elif [ "$st" = Full ] || { [ "$st" != Discharging ] && [ "$cap" -ge 100 ]; }; then flag="BANDERA A CUADROS"; col="#f8dcdc"; cls="cuadros"
+  fi
+fi
+printf '{"text":"<span weight=\\"700\\" letter_spacing=\\"800\\">%s</span>  <span size=\\"8pt\\" foreground=\\"%s\\">●</span>","class":"%s","tooltip":"%s\\n%s · batería %s%%\\nClic: calendario"}\n' "$d" "$col" "$cls" "$full" "$flag" "${cap:-?}"

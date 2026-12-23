@@ -1,8 +1,10 @@
 {
   "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  // El logo es un comodín de Balatro al azar: lo elige la función `ff` de ~/.zshrc
+  // (pasa --logo con un archivo de ~/.config/fastfetch/balatro/). Sin ella sale el Joker.
   "logo": {
     "type": "file-raw",
-    "source": "~/.config/fastfetch/code4u-logo.ansi",
+    "source": "~/.config/fastfetch/balatro/Joker.ansi",
     "padding": { "top": 1, "left": 2, "right": 4 }
   },
   "display": {
@@ -10,16 +12,17 @@
     "color": { "keys": "magenta", "title": "blue" }
   },
   "modules": [
-    { "type": "custom", "format": "\u001b[95m▌ PRÓXIMA SALIDA · ANDÉN 1 · BIENVENIDO A BORDO" },
+    { "type": "command", "key": " ", "keyColor": "magenta", "text": "echo \"${BALATRO_CARD:-Joker}\"" },
     "title",
     { "type": "separator", "string": "─" },
-    { "type": "os",       "key": "ruta     " },
-    { "type": "wm",       "key": "línea    " },
-    { "type": "uptime",   "key": "viaje    " },
-    { "type": "packages", "key": "pasajeros", "format": "{all} (pacman)" },
-    { "type": "memory",   "key": "carga    " },
-    { "type": "battery",  "key": "fuel     ", "format": "{capacity}" },
-    { "type": "cpu",      "key": "motor    ", "format": "{name}" },
+    { "type": "os",       "key": "sistema  " },
+    { "type": "wm",       "key": "entorno  " },
+    { "type": "uptime",   "key": "encendida" },
+    { "type": "packages", "key": "paquetes ", "format": "{all} (pacman)" },
+    { "type": "memory",   "key": "memoria  " },
+    { "type": "battery",  "key": "batería  ", "format": "{capacity}" },
+    { "type": "cpu",      "key": "cpu      ", "format": "{name}" },
+    { "type": "gpu",      "key": "gpu      ", "format": "{name}" },
     { "type": "kernel",   "key": "kernel   " },
     { "type": "terminal", "key": "terminal " },
     "break",

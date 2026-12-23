@@ -1,42 +1,59 @@
-// CODE4U · waybar = letrero de la terminal
+// waybar = gráfica de transmisión de F1 (torre de tiempos arriba de la pantalla)
 {
   "layer": "top",
   "position": "top",
   "height": 38,
   "spacing": 0,
   "modules-left": ["custom/brand", "hyprland/workspaces", "mpris", "custom/cava"],
-  "modules-center": ["custom/dep"],
-  "modules-right": ["tray", "network", "group/audio", "group/light", "cpu", "memory", "battery", "power-profiles-daemon", "custom/notif", "custom/power"],
+  "modules-center": ["custom/hora", "custom/dep"],
+  "modules-right": ["tray", "custom/teclado", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "custom/gpu", "memory", "battery", "power-profiles-daemon", "temperature", "custom/fan", "custom/notif", "custom/power"],
 
   "custom/brand": {
-    "format": "CODE4U",
+    "format": "VICTUS",
     "tooltip": false,
     "on-click": "fuzzel"
   },
 
   "hyprland/workspaces": {
-    "format": "{icon}",
+    "format": "{icon} {windows}",
     "on-click": "activate",
-    "persistent-workspaces": { "*": 5 },
+    // tipo de app de cada escritorio (una sola vez aunque haya varias ventanas)
+    "unique-icons": true,
+    "format-window-separator": " · ",
+    "window-rewrite-default": "APPS",
+    "window-rewrite": {
+      "class<brave-browser|[Bb]rave|firefox|chromium|[Gg]oogle-chrome|zen>": "WEB",
+      "class<vesktop|[Dd]iscord|[Tt]elegram.*|whatsapp.*|[Ss]ignal|[Ss]lack|teams.*>": "CHAT",
+      "class<[Cc]ode|code-oss|[Cc]odium|jetbrains-.*|DBeaver|dbeaver>": "CÓDIGO",
+      "class<kitty|[Aa]lacritty|foot|org.wezfam.wezterm>": "TERMINAL",
+      "class<[Nn]emo|[Tt]hunar|org.gnome.Nautilus>": "ARCHIVOS",
+      "class<[Ss]potify|[Rr]hythmbox|[Ee]lisa>": "MÚSICA",
+      "class<[Ss]team|steam_app_.*|[Ll]utris|heroic>": "JUEGOS",
+      "class<ONLYOFFICE.*|DesktopEditors|libreoffice.*|soffice|org.pwmt.zathura|[Zz]athura|brave-.*office.*>": "OFICINA",
+      "class<mpv|vlc|com.obsproject.Studio|obs>": "VIDEO",
+      "class<org.gnome.Loupe|[Gg]imp.*|org.inkscape.Inkscape|krita>": "IMAGEN"
+    },
+    "all-outputs": false,   // cada barra muestra solo los escritorios de su pantalla
+    // los escritorios vacíos que se muestran los decide hyprland.lua («persistent») según las pantallas conectadas
     "format-icons": {
-      "1": "●  01 ORIGIN",
-      "2": "●  02 WEB",
-      "3": "●  03 CHAT",
-      "4": "●  04 MEDIA",
-      "5": "●  05 2016",
-      "6": "●  06", "7": "●  07", "8": "●  08", "9": "●  09", "10": "●  10",
-      "magic": "◆  SPECIAL"
+      "1": "01",
+      "2": "02",
+      "3": "03",
+      "4": "04",
+      "5": "05",
+      "6": "06", "7": "07", "8": "08", "9": "09", "10": "10",
+      "magic": "ESPECIAL"
     }
   },
 
   "mpris": {
-    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>RADIO {player_icon}</span>\n{dynamic}",
-    "format-paused": "<span size='7pt' foreground='#6b79d6' letter_spacing='2000'>RADIO {status_icon}</span>\n{dynamic}",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>MÚSICA {player_icon}</span>\n{dynamic}",
+    "format-paused": "<span size='7pt' foreground='#f6b8a9' letter_spacing='1600'>MÚSICA {status_icon}</span>\n{dynamic}",
     "format-stopped": "",
     "dynamic-order": ["artist", "title"],
     "dynamic-separator": " – ",
     "dynamic-len": 30,
-    "player-icons": { "default": "▶", "spotify": "󰓇", "firefox": "󰈹", "mpv": "󰐹", "chromium": "" },
+    "player-icons": { "default": "▶", "spotify": "󰓇", "firefox": "󰈹", "mpv": "󰐹", "chromium": "", "brave": "󰖟" },
     "status-icons": { "paused": "⏸" },
     "tooltip-format": "{player} · {status}\n{artist}\n{title}\n{album}\nclic: play/pausa · rueda: siguiente/anterior",
     "on-click": "playerctl play-pause",
@@ -53,83 +70,153 @@
     "tooltip": false
   },
 
+  "custom/hora": {
+    "exec": "~/.config/code4u/reloj/reloj barra",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 9,                 // se refresca al cambiar las alarmas (pkill -RTMIN+9 waybar)
+    "on-click": "~/.config/code4u/reloj/reloj alarmas",
+    "on-click-right": "~/.config/code4u/reloj/reloj formato"
+  },
+
   "custom/dep": {
     "exec": "~/.config/waybar/scripts/dep.sh",
     "return-type": "json",
     "interval": 10,
-    "on-click": "~/.config/code4u/reloj/reloj calendario",
-    "on-click-right": "~/.config/code4u/reloj/reloj alarmas"
+    "on-click": "~/.config/code4u/reloj/reloj calendario"
   },
 
   "network": {
-    "format-wifi": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>NET</span>\n{icon}",
+    "format-wifi": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>NET</span>\n{icon}",
     "format-icons": ["▮▯▯▯", "▮▮▯▯", "▮▮▮▯", "▮▮▮▮"],
-    "format-ethernet": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>NET</span>\n{ifname}",
-    "format-disconnected": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>NET</span>\nSIN SEÑAL",
+    "format-ethernet": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>NET</span>\n{ifname}",
+    "format-disconnected": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>NET</span>\nSIN SEÑAL",
     "tooltip-format": "{essid} · {signalStrength}%\n{ifname} · {ipaddr}\n↓ {bandwidthDownBytes}  ↑ {bandwidthUpBytes}",
     "justify": "right",
-    "on-click": "kitty -e nmtui"
+    "on-click": "~/.config/code4u/red/red",
+    "on-click-right": "kitty -e nmtui"
+  },
+
+  "custom/teclado": {
+    "exec": "~/.config/code4u/teclado/teclado",
+    "return-type": "json",
+    "interval": 30,   // el cambio con SUPER + Espacio llega al instante por la señal 11
+    "signal": 11,                // se refresca al cambiar con SUPER + Espacio (pkill -RTMIN+11 waybar)
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>TEC</span>\n{}",
+    "justify": "right",
+    "on-click": "~/.config/code4u/teclado/teclado cambiar"
+  },
+
+  "custom/cel": {
+    "exec": "~/.config/code4u/cel/cel barra",
+    "return-type": "json",
+    "interval": 30,
+    "signal": 12,                // se refresca desde el panel (pkill -RTMIN+12 waybar)
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>CEL</span>\n{}",
+    "justify": "right",
+    "on-click": "~/.config/code4u/cel/cel",
+    "on-click-right": "~/.config/code4u/cel/cel pantalla"
+  },
+
+  "custom/bt": {
+    "exec": "~/.config/code4u/bt/bt barra",
+    "return-type": "json",
+    "interval": 30,   // conectar/desconectar desde el panel la actualiza al instante (señal 10)
+    "signal": 10,                // se refresca al conectar/desconectar desde el panel (pkill -RTMIN+10 waybar)
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>BT</span>\n{}",
+    "justify": "right",
+    "on-click": "~/.config/code4u/bt/bt",
+    "on-click-right": "~/.config/code4u/bt/bt avanzado"
   },
 
   "group/audio": {
     "orientation": "horizontal",
-    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false },
+    // la barrita de volumen sale con clic (no al pasar el mouse)
+    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false, "click-to-reveal": true },
     "modules": ["pulseaudio", "pulseaudio/slider"]
   },
   "pulseaudio": {
-    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>VOL</span>\n{volume}%",
-    "format-muted": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>VOL</span>\nMUTE",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>VOL</span>\n{volume}%",
+    "format-muted": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>VOL</span>\nMUTE",
     "justify": "right",
     "scroll-step": 2,
     "max-volume": 100,
-    "tooltip-format": "{desc} · {volume}%\nclick: mute · der: mezclador · rueda: ±2%",
-    "on-click": "~/.config/code4u/osd vol mute",
-    "on-click-right": "pavucontrol",
-    "on-click-middle": "~/.config/code4u/osd mic mute"
+    "tooltip-format": "{desc} · {volume}%\nclic: barrita de volumen · der: mezclador (cada app y su salida) · clic de la rueda: silenciar · rueda: ±2%",
+    "on-click-right": "~/.config/code4u/audio/audio",
+    "on-click-middle": "~/.config/code4u/osd vol mute"
   },
   "pulseaudio/slider": { "min": 0, "max": 100, "orientation": "horizontal" },
 
   "group/light": {
     "orientation": "horizontal",
-    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false },
+    // la barrita de brillo sale con clic (no al pasar el mouse)
+    "drawer": { "transition-duration": 300, "children-class": "drawer-child", "transition-left-to-right": false, "click-to-reveal": true },
     "modules": ["backlight", "backlight/slider"]
   },
   "backlight": {
-    "device": "intel_backlight",
-    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>LUZ</span>\n{percent}%",
+    "device": "amdgpu_bl1",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>LUZ</span>\n{percent}%",
     "justify": "right",
     "on-scroll-up": "brightnessctl -q set 2%+",
     "on-scroll-down": "brightnessctl -q -n2 set 2%-"
   },
-  "backlight/slider": { "min": 2, "max": 100, "orientation": "horizontal", "device": "intel_backlight" },
+  "backlight/slider": { "min": 2, "max": 100, "orientation": "horizontal", "device": "amdgpu_bl1" },
 
   "cpu": {
-    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>CPU</span>\n{usage}%",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>CPU</span>\n{usage}%",
     "justify": "right",
     "interval": 3,
     "on-click": "kitty -e btop"
   },
 
+  // GPU = la integrada; cambia a RTX mientras la NVIDIA está trabajando
+  "custom/gpu": {
+    "exec": "~/.config/code4u/gpu",
+    "return-type": "json",
+    "interval": 3,
+    "justify": "right",
+    "on-click": "kitty -e btop"
+  },
+
   "memory": {
-    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>MEM</span>\n{used:0.1f}G",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>RAM</span>\n{used:0.1f}G",
     "justify": "right",
     "interval": 5
   },
 
   "battery": {
     "states": { "warning": 30, "critical": 15 },
-    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>FUEL</span>\n{capacity}%",
-    "format-charging": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>FUEL</span>\n{capacity}% ▴",
-    "format-discharging": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>FUEL</span>\n{capacity}% ▸",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>BAT</span>\n{capacity}%",
+    "format-charging": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>BAT</span>\n{capacity}% ▴",
+    "format-discharging": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>BAT</span>\n{capacity}% ▸",
     "justify": "right",
     "tooltip-format": "{timeTo}"
   },
 
   "power-profiles-daemon": {
-    "format": "<span size='7pt' foreground='#aab4f2' letter_spacing='2000'>MODO</span>\n{icon}",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>MODO</span>\n{icon}",
     "format-icons": { "default": "BAL", "performance": "MAX", "balanced": "BAL", "power-saver": "ECO" },
     "tooltip-format": "Perfil: {profile} · clic para cambiar",
     "justify": "right"
+  },
+
+  "temperature": {
+    "hwmon-path-abs": "/sys/devices/pci0000:00/0000:00:18.3/hwmon",
+    "input-filename": "temp1_input",
+    "critical-threshold": 90,
+    "interval": 3,
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>TEMP</span>\n{temperatureC}°",
+    "tooltip-format": "Procesador: {temperatureC} °C",
+    "justify": "right"
+  },
+
+  "custom/fan": {
+    "exec": "~/.config/code4u/fan status",
+    "return-type": "json",
+    "interval": 5,
+    "signal": 13,               // se refresca al cambiar con clic (pkill -RTMIN+13 waybar)
+    "justify": "right",
+    "on-click": "~/.config/code4u/fan toggle"
   },
 
   "custom/notif": {
@@ -138,10 +225,10 @@
     "exec-if": "which swaync-client",
     "format": "{icon}",
     "format-icons": {
-      "none": "󰂚", "notification": "󰂚<span foreground='#e33a8e'><sup>●</sup></span>",
-      "dnd-none": "󰂛", "dnd-notification": "󰂛<span foreground='#e33a8e'><sup>●</sup></span>",
-      "inhibited-none": "󰂚", "inhibited-notification": "󰂚<span foreground='#e33a8e'><sup>●</sup></span>",
-      "dnd-inhibited-none": "󰂛", "dnd-inhibited-notification": "󰂛<span foreground='#e33a8e'><sup>●</sup></span>"
+      "none": "󰂚", "notification": "󰂚<span foreground='#ffb2b7'><sup>●</sup></span>",
+      "dnd-none": "󰂛", "dnd-notification": "󰂛<span foreground='#ffb2b7'><sup>●</sup></span>",
+      "inhibited-none": "󰂚", "inhibited-notification": "󰂚<span foreground='#ffb2b7'><sup>●</sup></span>",
+      "dnd-inhibited-none": "󰂛", "dnd-inhibited-notification": "󰂛<span foreground='#ffb2b7'><sup>●</sup></span>"
     },
     "tooltip": false,
     "escape": true,

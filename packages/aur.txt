@@ -1,5 +1,6 @@
 linux-wallpaperengine-git
 mpvpaper
 vesktop-bin
-yay-bin
-yay-bin-debug
+brave-bin
+epic-games-launcher-bin
+zapzap

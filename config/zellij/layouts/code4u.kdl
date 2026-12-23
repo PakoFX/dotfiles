@@ -3,12 +3,12 @@ layout {
     default_tab_template {
         pane size=1 borderless=true {
             plugin location="file:~/.config/zellij/plugins/zjstatus.wasm" {
-                format_left   "#[fg=#e33a8e,bold] 󰧱 CODE4U #[fg=#2a2f5e]│ {tabs}"
+                format_left   "#[fg=#ffb2b7,bold] 󰧱 CODE4U #[fg=#423031]│ {tabs}"
                 format_right  "{mode}"
                 format_space  ""
 
-                tab_normal    "#[fg=#6b79d6] {name} "
-                tab_active    "#[bg=#e33a8e,fg=#0d0f24,bold] {name} "
+                tab_normal    "#[fg=#f6b8a9] {name} "
+                tab_active    "#[bg=#ffb2b7,fg=#1d1010,bold] {name} "
                 tab_separator " "
 
                 mode_normal   ""
@@ -17,10 +17,10 @@ layout {
                 mode_tab      "#[fg=#6bc9d6,bold] TAB "
                 mode_resize   "#[fg=#f2c76b,bold] RESIZE "
                 mode_move     "#[fg=#f2c76b,bold] MOVER "
-                mode_scroll   "#[fg=#aab4f2,bold] SCROLL "
-                mode_search   "#[fg=#aab4f2,bold] BUSCAR "
-                mode_session  "#[fg=#ff7cbd,bold] SESIÓN "
-                mode_tmux     "#[fg=#ff7cbd,bold] TMUX "
+                mode_scroll   "#[fg=#dbc0c1,bold] SCROLL "
+                mode_search   "#[fg=#dbc0c1,bold] BUSCAR "
+                mode_session  "#[fg=#ffdadb,bold] SESIÓN "
+                mode_tmux     "#[fg=#ffdadb,bold] TMUX "
             }
         }
         children

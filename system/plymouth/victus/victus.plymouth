@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=VICTUS
+Description=Logo VICTUS del firmware: partículas que lo forman, glitch al encajar y loop con glitch y chispas
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/victus
+ScriptFile=/usr/share/plymouth/themes/victus/victus.script

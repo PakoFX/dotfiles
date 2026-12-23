@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="130" viewBox="0 0 640 130">
+  <!-- Monoplaza de F1 moderno (era 2022+) de perfil, mirando a la derecha, en rojo
+       Ferrari sin logotipos. Escala: 1 px = 10 mm. Batalla 3600 mm, llantas de 18"
+       (Ø 720 mm). La estela de velocidad va a la izquierda (x 0–90). -->
+  <defs>
+    <linearGradient id="st" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#ffffff" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="rosso" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff3b2f"/><stop offset=".45" stop-color="#dc0000"/><stop offset="1" stop-color="#8c0000"/>
+    </linearGradient>
+    <linearGradient id="carbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2b30"/><stop offset="1" stop-color="#0a0a0c"/>
+    </linearGradient>
+    <radialGradient id="tyre" cx=".5" cy=".5" r=".5">
+      <stop offset=".78" stop-color="#1a1a1e"/><stop offset=".92" stop-color="#0c0c0e"/><stop offset="1" stop-color="#050506"/>
+    </radialGradient>
+    <radialGradient id="cover" cx=".42" cy=".38" r=".7">
+      <stop offset="0" stop-color="#5a5a62"/><stop offset=".6" stop-color="#2a2a30"/><stop offset="1" stop-color="#141418"/>
+    </radialGradient>
+  </defs>
+
+  <!-- estela -->
+  <g stroke="url(#st)" stroke-linecap="round">
+    <line x1="0" y1="46" x2="96" y2="46" stroke-width="2"/>
+    <line x1="18" y1="66" x2="100" y2="66" stroke-width="3"/>
+    <line x1="4" y1="86" x2="98" y2="86" stroke-width="2.4"/>
+    <line x1="30" y1="104" x2="100" y2="104" stroke-width="1.8"/>
+  </g>
+
+  <g transform="translate(80 0)">
+    <!-- piso de efecto suelo y tabla -->
+    <path d="M58 104 L452 104 L470 108 L460 112 L64 112 Z" fill="url(#carbon)"/>
+    <path d="M120 101 L300 99 L300 104 L120 104 Z" fill="#0a0a0c"/>
+
+    <!-- suspensión trasera y delantera (brazos) -->
+    <g stroke="#111114" stroke-width="2.4" stroke-linecap="round">
+      <line x1="95" y1="84" x2="150" y2="74"/><line x1="95" y1="84" x2="152" y2="90"/>
+      <line x1="455" y1="84" x2="392" y2="70"/><line x1="455" y1="84" x2="398" y2="86"/>
+    </g>
+
+    <!-- caja de cambios / estructura trasera -->
+    <path d="M30 80 L70 76 L120 82 L120 96 L36 96 Z" fill="url(#carbon)"/>
+
+    <!-- alerón trasero: placa lateral, plano principal, flap del DRS y beam wing -->
+    <path d="M2 18 Q6 14 14 14 L48 16 L52 22 L46 70 L40 92 L8 92 Q2 60 2 18 Z" fill="url(#carbon)"/>
+    <path d="M6 30 L50 27 L52 34 L8 37 Z" fill="url(#rosso)"/>
+    <path d="M8 19 L48 17 L50 23 L10 25 Z" fill="#f4f4f4"/>
+    <path d="M10 74 L44 72 L44 78 L12 80 Z" fill="#dc0000"/>
+    <rect x="40" y="38" width="3" height="40" fill="#0a0a0c"/>
+
+    <!-- carrocería: cubierta del motor que sube hasta la toma de aire, pontones con
+         rampa hacia atrás, chasis y morro largo que baja hasta el alerón delantero -->
+    <path d="M60 82
+             C 92 76, 150 66, 214 50
+             L 236 36 L 262 33
+             L 268 46
+             C 300 50, 330 54, 360 60
+             L 420 72 C 470 82, 520 90, 548 95
+             L 552 99 L 470 100
+             L 380 98 L 330 100
+             C 300 102, 240 102, 200 100
+             L 120 98 L 62 96 Z" fill="url(#rosso)"/>
+
+    <!-- pontón: entrada de aire, rampa y undercut oscuro -->
+    <path d="M330 61 L344 63 L338 80 L326 80 Z" fill="#0a0a0c"/>
+    <path d="M186 74 C 240 64, 300 60, 330 62 L330 80 C 290 84, 240 90, 186 92 Z" fill="#b30000"/>
+    <path d="M200 92 C 250 92, 300 88, 340 84 L 344 98 L 206 100 Z" fill="#0a0a0c" fill-opacity=".85"/>
+
+    <!-- franjas blancas y negras de la decoración -->
+    <path d="M150 66 C 190 58, 222 48, 238 38 L 244 40 C 226 52, 196 62, 152 71 Z" fill="#f4f4f4"/>
+    <path d="M196 80 C 250 72, 300 68, 340 68 L 340 71 C 300 71, 250 75, 198 83 Z" fill="#f4f4f4"/>
+    <path d="M420 86 C 470 92, 512 96, 546 97 L 546 99 L 420 99 Z" fill="#0a0a0c"/>
+
+    <!-- aleta de tiburón sobre la cubierta -->
+    <path d="M110 74 L 200 50 L 206 52 L 120 76 Z" fill="#a80000"/>
+
+    <!-- toma de aire sobre el piloto (roll hoop) -->
+    <path d="M236 36 L 241 24 L 262 23 L 262 33 Z" fill="url(#carbon)"/>
+    <path d="M250 25 L 261 25 L 261 31 L 252 31 Z" fill="#050506"/>
+
+    <!-- cabina, casco y halo -->
+    <path d="M262 33 C 280 40, 300 44, 318 50 L 270 50 Z" fill="#0a0a0c"/>
+    <circle cx="280" cy="42" r="9.5" fill="#f4f4f4"/>
+    <path d="M274 39 H 290" stroke="#151518" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M272 46 Q 282 49 289 45" stroke="#dc0000" stroke-width="2" fill="none"/>
+    <path d="M258 40 C 272 28, 300 30, 322 46" fill="none" stroke="#111114" stroke-width="4" stroke-linecap="round"/>
+    <path d="M318 44 L 324 56" stroke="#111114" stroke-width="3.4" stroke-linecap="round"/>
+
+    <!-- retrovisor -->
+    <path d="M300 46 L 306 40 L 316 40 L 316 45 Z" fill="#111114"/>
+
+    <!-- número en el costado del chasis -->
+    <rect x="364" y="72" width="22" height="12" rx="1.5" fill="#f4f4f4"/>
+    <text x="375" y="82.2" text-anchor="middle" font-family="Titillium Web" font-weight="900" font-size="11" fill="#0a0a0c">13</text>
+
+    <!-- alerón delantero de varios elementos y su placa lateral -->
+    <path d="M478 108 L 558 104 L 560 110 L 480 113 Z" fill="url(#carbon)"/>
+    <path d="M486 102 L 556 98 L 557 103 L 488 106 Z" fill="#dc0000"/>
+    <path d="M494 96 L 552 93 L 553 97 L 496 100 Z" fill="#f4f4f4"/>
+    <path d="M540 86 L 560 88 L 560 113 L 546 113 Z" fill="url(#carbon)"/>
+
+    <!-- llantas: neumático, banda del compuesto, tapa de rin y tuerca -->
+    <g>
+      <circle cx="95" cy="84" r="36" fill="url(#tyre)"/>
+      <circle cx="95" cy="84" r="29" fill="none" stroke="#f2c230" stroke-width="2"/>
+      <circle cx="95" cy="84" r="24" fill="url(#cover)"/>
+      <circle cx="95" cy="84" r="5" fill="#dc0000"/>
+      <circle cx="455" cy="84" r="36" fill="url(#tyre)"/>
+      <circle cx="455" cy="84" r="29" fill="none" stroke="#f2c230" stroke-width="2"/>
+      <circle cx="455" cy="84" r="24" fill="url(#cover)"/>
+      <circle cx="455" cy="84" r="5" fill="#dc0000"/>
+    </g>
+  </g>
+</svg>

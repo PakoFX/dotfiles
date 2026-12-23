@@ -7,14 +7,16 @@
 #   <MONITOR>   id del fondo de esa pantalla (p. ej. HDMI-A-1)
 #   default     fondo de las pantallas sin elección propia ("code4u" = el de CODE4U)
 #   volumen     0–100 (0 = sin sonido)
+#   fps         cuadros por segundo de las escenas (30 = normal; menos = menos calor)
 #   sonido      "principal" (solo suena la pantalla principal) o "todas"
 #
 # Cómo se reproduce cada tipo:
 #   code4u / video del Workshop → mpvpaper, un proceso por pantalla (con sonido si toca)
-#   escena del Workshop         → linux-wallpaperengine, un solo proceso para todas
-#   web del Workshop            → wall/web (WebKitGTK), un solo proceso para todas
-#                                 (linux-wallpaperengine truena con los web en algunos equipos)
-import json, os, subprocess, sys, time
+#   escena del Workshop         → linux-wallpaperengine, un proceso por pantalla
+#   web del Workshop            → wall/web (WebKitGTK), un proceso por pantalla
+#                                 (linux-wallpaperengine truena con los web en esta laptop)
+# Uno por pantalla para que wall/pausa pueda detener solo la que está tapada.
+import fcntl, json, os, select, signal, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -22,8 +24,8 @@ STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local
 OLD_STATE = os.path.join(os.path.dirname(STATE), "wall")   # versión anterior: un solo fondo para todo
 VID = os.path.join(HOME, ".config/hypr/wall/code4u-loop.mp4")
 ASSETS = os.path.join(HOME, ".local/share/Steam/steamapps/common/wallpaper_engine/assets")
-LWE_PATTERN = r"^\./linux-wallpaperengine|/opt/linux-wallpaperengine/linux-wallpaperengine"
-WEB_PATTERN = r"code4u/wall/web( |$)"
+# anclado al inicio: un editor con ese archivo abierto no es un fondo
+LWE_PATTERN = r"^(\./|/opt/linux-wallpaperengine/)?linux-wallpaperengine( |$)"
 MPV_OPTS = "loop hwdec=vaapi panscan=1.0 vo=gpu profile=fast"
 
 
@@ -54,6 +56,85 @@ def running(*pgrep_args):
     return subprocess.run(["pgrep", *pgrep_args], capture_output=True).returncode == 0
 
 
+def arbol(pid):
+    """El proceso y todos sus descendientes (WebKit dibuja en uno con sesión propia: el grupo no basta)."""
+    hijos = {}
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            padre = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError):
+            continue
+        hijos.setdefault(padre, []).append(int(p))
+    out = [pid]
+    for p in out:
+        out += hijos.get(p, [])
+    return out
+
+
+def es_web(a):
+    """¿Esos argumentos son «python …/wall/web …»? (un editor con ese archivo abierto no cuenta)"""
+    return (os.path.basename(a[0]).startswith("python") and len(a) > 1
+            and os.path.realpath(a[1]) == os.path.join(HERE, "web"))
+
+
+def fondos_web():
+    out = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if es_web(open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace").split("\0")):
+                out.append(int(pid))
+        except OSError:
+            pass
+    return out
+
+
+def pgrep(*args):
+    return [int(p) for p in run("pgrep", *args).split()]
+
+
+def cerrar(pids):
+    """Cierra esos fondos con sus procesos hijos; uno en pausa no se cierra hasta despertar."""
+    fds = []                     # pidfd: la señal nunca le llega a otro proceso que herede el número
+    for p in {p for pid in pids for p in arbol(pid)}:
+        try:
+            fds.append(os.pidfd_open(p))
+        except OSError:
+            pass
+
+    def mandar(sig):
+        for fd in fds:
+            try:
+                signal.pidfd_send_signal(fd, sig)
+            except OSError:
+                pass
+    mandar(signal.SIGTERM)
+    mandar(signal.SIGCONT)
+    limite, vivos = time.monotonic() + 1, set(fds)
+    while vivos and time.monotonic() < limite:
+        vivos -= set(select.select(list(vivos), [], [], max(0, limite - time.monotonic()))[0])
+    if vivos:
+        mandar(signal.SIGKILL)   # mpvpaper trabado con un video ilegible
+    for fd in fds:
+        os.close(fd)
+
+
+def corre(tipo, mon):
+    """¿Sigue abierto el fondo de esa pantalla? (compara argumentos exactos)"""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            a = open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        nombre = os.path.basename(a[0])
+        if tipo == "video" and nombre == "mpvpaper" and a[4:5] == [mon]:
+            return True
+        if tipo == "scene" and nombre == "linux-wallpaperengine" and ("--screen-root", mon) in zip(a, a[1:]):
+            return True
+        if tipo == "web" and es_web(a) and any(x.startswith(mon + "=") for x in a):
+            return True
+    return False
+
+
 def monitors():
     """Pantallas activas que no son espejo, la principal (externa) primero."""
     try:
@@ -72,6 +153,27 @@ def catalog():
     return out
 
 
+def video_sirve(path):
+    """¿Se puede sacar al menos un cuadro? Con un archivo ilegible mpvpaper sigue abierto sin dibujar nada."""
+    if not os.path.isfile(path):
+        return False
+    try:
+        p = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0",
+                            "-frames:v", "1", "-f", "framemd5", "-"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return True              # no se pudo comprobar: que lo intente mpvpaper
+    return any(l and not l.startswith("#") for l in p.stdout.splitlines())
+
+
+def respaldo(mons, nombres, motivo):
+    """Esas pantallas vuelven al fondo de CODE4U, con aviso."""
+    spawn("notify-send", "-a", "CODE4U", "Fondo no compatible",
+          f"«{', '.join(sorted(nombres))}» {motivo}; vuelvo al fondo de CODE4U.")
+    for mon in mons:
+        write(mon, "code4u")
+        spawn("mpvpaper", "-p", "-o", MPV_OPTS + " no-audio", mon, VID)
+
+
 def static():
     if not running("-x", "hyprpaper"):
         spawn("hyprpaper")
@@ -83,9 +185,8 @@ def main():
         with open(OLD_STATE) as f:
             write("default", f.read().strip() or "code4u")
 
-    subprocess.run(["pkill", "-x", "mpvpaper"])
-    subprocess.run(["pkill", "-f", LWE_PATTERN])
-    subprocess.run(["pkill", "-f", WEB_PATTERN])
+    for buscar in (lambda: pgrep("-x", "mpvpaper"), lambda: pgrep("-f", LWE_PATTERN), fondos_web):
+        cerrar(buscar())
     if len(sys.argv) > 1 and sys.argv[1] == "static":
         static()
         return
@@ -94,13 +195,18 @@ def main():
         vol = max(0, min(100, int(read("volumen", "50"))))
     except ValueError:
         vol = 50
+    try:
+        fps = max(5, min(360, int(read("fps", "30"))))
+    except ValueError:
+        fps = 30
     audio_all = read("sonido", "principal") == "todas"
     cat = catalog()
     default = read("default", "code4u")
 
+    elegido = {}
     videos, scenes, webs = {}, {}, {}   # pantalla → video / id de escena / index.html
     for mon in monitors():
-        wid = read(mon, default)
+        wid = elegido[mon] = read(mon, default)
         kind, path, _ = cat.get(wid, ("", "", ""))
         if kind == "scene":
             scenes[mon] = wid
@@ -111,33 +217,33 @@ def main():
         else:                    # "code4u", o un fondo que ya no existe
             videos[mon] = VID
 
-    # Escenas: un solo linux-wallpaperengine para todas las pantallas con escena.
+    # Escenas: un linux-wallpaperengine por pantalla; suena igual que los videos.
     # Su sonido se apaga solo cuando otra app reproduce audio.
-    if scenes:
+    principal = (monitors() or [""])[0]
+    sounding = set()             # lo que ya suena: el mismo fondo en dos pantallas suena una vez
+    for mon, wid in scenes.items():
+        audio = vol > 0 and (audio_all or mon == principal) and wid not in sounding
+        if audio:
+            sounding.add(wid)
         args = ["linux-wallpaperengine"]
-        args += ["--volume", str(vol)] if vol > 0 else ["--silent"]
+        args += ["--volume", str(vol)] if audio else ["--silent"]
+        args += ["--fps", str(fps)]
         if os.path.isdir(ASSETS):
             args += ["--assets-dir", ASSETS]
-        for mon, wid in scenes.items():
-            args += ["--screen-root", mon, "--bg", wid, "--scaling", "fill"]
-        spawn(*args)
+        spawn(*args, "--screen-root", mon, "--bg", wid, "--scaling", "fill")
 
-    # Web: un solo reproductor para todas las pantallas con fondo web
-    principal = (monitors() or [""])[0]
-    if webs:
-        args = [os.path.join(HERE, "web"), "--volume", str(vol)]
-        sound = [m for m in webs if audio_all or m == principal]
-        if not sound:
-            args[2] = "0"
-        for m in sound:
-            args += ["--sound", m]
-        args += [f"{m}={p}" for m, p in webs.items()]
-        spawn(*args)
+    # Web: un reproductor por pantalla con fondo web
+    for m, p in webs.items():
+        audio = vol > 0 and (audio_all or m == principal)
+        args = [os.path.join(HERE, "web"), "--volume", str(vol if audio else 0)]
+        spawn(*args, *(["--sound", m] if audio else []), f"{m}={p}")
 
     # Videos: un mpvpaper por pantalla. Suena solo la principal (o todas, si así se
     # eligió); si dos pantallas tienen el mismo video, suena una sola vez.
-    sounding = set()
+    malos = {p for p in set(videos.values()) - {VID} if not video_sirve(p)}
     for mon, path in videos.items():
+        if path in malos:
+            continue
         audio = vol > 0 and (audio_all or mon == principal) and path not in sounding
         if audio:
             sounding.add(path)
@@ -145,28 +251,22 @@ def main():
         if os.path.isfile(path):
             spawn("mpvpaper", "-p", "-o", opts, mon, path)
 
-    # Si las escenas no arrancan, esas pantallas vuelven al fondo de CODE4U
-    if scenes:
+    # Lo que no arranca vuelve al fondo de CODE4U, solo en su pantalla
+    propios = {m: p for m, p in videos.items() if p != VID}
+    if scenes or webs:
         time.sleep(4)
-        if not running("-f", r"^\./linux-wallpaperengine"):
-            names = ", ".join(sorted({cat[w][2] for w in scenes.values()}))
-            spawn("notify-send", "-a", "CODE4U", "Fondo no compatible",
-                  f"«{names}» no funciona en Linux; vuelvo al fondo de CODE4U.")
-            for mon in scenes:
-                write(mon, "code4u")
-                spawn("mpvpaper", "-p", "-o", MPV_OPTS + " no-audio", mon, VID)
+    elif propios:
+        time.sleep(2)
+    activas = monitors()
+    for grupo, tipo, motivo in ((scenes, "scene", "no funciona en Linux"),
+                                (webs, "web", "no se pudo mostrar"),
+                                (propios, "video", "está dañado o no se pudo abrir")):
+        # si mientras tanto se desconectó la pantalla o se eligió otro fondo, no se toca la elección
+        fallo = [m for m in grupo if not corre(tipo, m) and m in activas and read(m, default) == elegido[m]]
+        if fallo:
+            respaldo(fallo, {cat[elegido[m]][2] for m in fallo}, motivo)
 
-    if webs:
-        time.sleep(0 if scenes else 4)
-        if not running("-f", WEB_PATTERN):
-            names = ", ".join(sorted({cat[w][2] for w in (read(m, default) for m in webs) if w in cat}))
-            spawn("notify-send", "-a", "CODE4U", "Fondo no compatible",
-                  f"«{names}» no se pudo mostrar; vuelvo al fondo de CODE4U.")
-            for mon in webs:
-                write(mon, "code4u")
-                spawn("mpvpaper", "-p", "-o", MPV_OPTS + " no-audio", mon, VID)
-
-    if running("-x", "mpvpaper") or running("-f", r"^\./linux-wallpaperengine") or running("-f", WEB_PATTERN):
+    if running("-x", "mpvpaper") or running("-f", LWE_PATTERN) or fondos_web():
         time.sleep(1.5)
         subprocess.run(["pkill", "-x", "hyprpaper"])
     else:
@@ -179,4 +279,9 @@ def main():
 
 
 if __name__ == "__main__":
+    # de uno en uno: dos a la vez se cierran los fondos entre sí y lo toman como falla
+    candado = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "code4u-fondo-start.lock"), "w")
+    fcntl.flock(candado, fcntl.LOCK_EX)
     main()
+    # en pausa a mano o detrás de una ventana sin transparencia: se detiene tras dibujar el primer cuadro
+    spawn(os.path.join(HERE, "pausa"), "aplicar")

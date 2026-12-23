@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Pasa a PNG los gráficos de la pantalla de bloqueo (hyprlock no lee SVG).
+# Lo llama wall/theme después de cambiar los colores.
+OUT="${XDG_CACHE_HOME:-$HOME/.cache}/code4u/lock"
+mkdir -p "$OUT"
+HERE="$(dirname "$(readlink -f "$0")")"
+rsvg-convert -z 2 "$HERE/licencia.svg" -o "$OUT/licencia.png"
+rsvg-convert -z 2 "$HERE/pianos.svg" -o "$OUT/pianos.png"
+rsvg-convert "$HERE/degradado.svg" -o "$OUT/degradado.png"
+rsvg-convert -w 680 "$HERE/../../swaync/f1.svg" -o "$OUT/f1.png"

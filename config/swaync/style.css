@@ -1,84 +1,104 @@
 /* ╔═══════════════════════════════════════════════╗
-   ║  CODE4U · swaync — cada aviso es un boleto     ║
+   ║  swaync — cada aviso es un mensaje de carrera  ║
    ╚═══════════════════════════════════════════════╝ */
-@define-color paper  #f2ead8;
-@define-color paper2 #e9dfc8;
-@define-color ink    #0d0f24;
-@define-color ink2   #1b1f4a;
-@define-color line   #6b79d6;
-@define-color accent #e33a8e;
-@define-color neon   #ff7cbd;
+@define-color fg     #f8dcdc;
+@define-color dim    #dbc0c1;
+@define-color ink    #1d1010;
+@define-color ink2   #2b1c1c;
+@define-color line   #f6b8a9;
+@define-color accent #ffb2b7;
+@define-color neon   #ffdadb;
 @define-color warn   #d8323c;
-@define-color bg     #0d0f24;
-@define-color raise  #1b1f4a;
+@define-color bg     #1d1010;
+@define-color raise  #2b1c1c;
 
-* { font-family: "MartianMono Nerd Font", monospace; }
+* { font-family: "Titillium Web", "MartianMono Nerd Font", sans-serif; }
 
 notificationwindow, blankwindow, .floating-notifications { background: transparent; }
 .blank-window { background: transparent; }
 
-/* ---------- el boleto ---------- */
-@keyframes drive  { from { background-position: -6% 100%, center bottom, left center, right center; }
-                    to   { background-position: 104% 100%, center bottom, left center, right center; } }
-@keyframes alarm  { 0%, 100% { border-top-color: @warn; } 50% { border-top-color: alpha(@warn, .25); } }
-@keyframes issue  { from { opacity: 0; margin-top: -18px; } to { opacity: 1; margin-top: 0; } }
+/* ---------- la tarjeta: gráfica de transmisión de F1 ----------
+   capas (de arriba abajo): monoplaza · encabezado · pianos · asfalto · fibra de carbono · degradado */
+@keyframes lap    { from { background-position: -40% calc(100% - 5px), left top, left bottom, left bottom, 0 0, 0 0, 0 0; }
+                    to   { background-position: 140% calc(100% - 5px), left top, left bottom, left bottom, 0 0, 0 0, 0 0; } }
+@keyframes alarm  { 0%, 100% { border-left-color: @warn; } 50% { border-left-color: alpha(@warn, .2); } }
+@keyframes issue  { from { opacity: 0; margin-left: 60px; } to { opacity: 1; margin-left: 0; } }
 
 .notification-row { outline: none; background: transparent; }
 .notification-row:focus .notification { box-shadow: 0 0 0 2px @accent; }
 .notification-row .notification-background { padding: 6px 10px; background: transparent; }
 
 .notification-row .notification-background .notification {
-  border-radius: 3px;
+  border-radius: 0;
   border: none;
-  border-top: 4px solid @accent;
+  border-left: 6px solid @accent;
   padding: 0;
-  color: @ink;
-  background-color: transparent;
-  /* capas: camión · ruta · mitad izq. con muesca · mitad der. con muesca */
+  color: @fg;
+  background-color: @bg;
   background-image:
-    url("bus.svg"),
-    url("route.svg"),
-    radial-gradient(circle at 0% 55%, transparent 9px, @paper 10px),
-    radial-gradient(circle at 100% 55%, transparent 9px, @paper 10px);
-  background-size: 24px 30px, 100% auto, 50.5% 100%, 50.5% 100%;
-  background-repeat: no-repeat;
-  background-position: -6% 100%, center bottom, left center, right center;
-  box-shadow: 0 6px 18px alpha(#000, .45), 0 0 14px alpha(@accent, .18);
-  animation: drive 6s cubic-bezier(.45,.05,.55,.95) infinite alternate, issue 260ms cubic-bezier(.2,.8,.25,1);
+    url("f1.svg"),
+    url("header.svg"),
+    url("kerb.svg"),
+    linear-gradient(to top, transparent 7px, #1c1c24 7px, #1c1c24 33px, alpha(#ffffff, .3) 33px, alpha(#ffffff, .3) 34px, transparent 34px),
+    repeating-linear-gradient(45deg,  alpha(#ffffff, .022) 0px, alpha(#ffffff, .022) 2px, transparent 2px, transparent 5px),
+    repeating-linear-gradient(-45deg, alpha(#000000, .16)  0px, alpha(#000000, .16)  2px, transparent 2px, transparent 5px),
+    linear-gradient(to right, alpha(@bg, .97), alpha(@raise, .97));
+  background-size: 167px 34px, 100% 24px, 24px 7px, 100% 100%, auto, auto, 100% 100%;
+  background-repeat: no-repeat, no-repeat, repeat-x, no-repeat, repeat, repeat, no-repeat;
+  background-position: -40% calc(100% - 5px), left top, left bottom, left bottom, 0 0, 0 0, 0 0;
+  box-shadow: 0 8px 22px alpha(#000, .55), 0 0 16px alpha(@accent, .22);
+  animation: lap 3.2s cubic-bezier(.6,.02,.3,1) infinite, issue 260ms cubic-bezier(.2,.8,.25,1);
   transition: box-shadow 200ms;
 }
 .notification-row .notification-background .notification:hover {
-  box-shadow: 0 8px 22px alpha(#000, .5), 0 0 22px alpha(@accent, .45);
+  box-shadow: 0 10px 26px alpha(#000, .6), 0 0 24px alpha(@accent, .5);
 }
 
-/* urgencias */
-.notification-row .notification-background .notification.low { border-top-color: alpha(@line, .7); animation: issue 260ms cubic-bezier(.2,.8,.25,1); }
-.notification-row .notification-background .notification.critical {
-  border-top-color: @warn;
+/* baja prioridad: encabezado "MENSAJE", sin auto */
+.notification-row .notification-background .notification.low {
+  border-left-color: @line;
   background-image:
-    url("stamp.svg"),
-    url("bus.svg"),
-    url("route.svg"),
-    radial-gradient(circle at 0% 55%, transparent 9px, @paper 10px),
-    radial-gradient(circle at 100% 55%, transparent 9px, @paper 10px);
-  background-size: 110px 44px, 24px 30px, 100% auto, 50.5% 100%, 50.5% 100%;
-  background-position: 74% 4px, 3% 100%, center bottom, left center, right center;
-  box-shadow: 0 6px 18px alpha(#000, .45), 0 0 18px alpha(@warn, .4);
-  animation: alarm 1.1s steps(2) infinite, issue 260ms cubic-bezier(.2,.8,.25,1);
+    url("header-low.svg"),
+    url("kerb.svg"),
+    linear-gradient(to top, transparent 7px, #1c1c24 7px, #1c1c24 33px, alpha(#ffffff, .3) 33px, alpha(#ffffff, .3) 34px, transparent 34px),
+    repeating-linear-gradient(45deg,  alpha(#ffffff, .022) 0px, alpha(#ffffff, .022) 2px, transparent 2px, transparent 5px),
+    repeating-linear-gradient(-45deg, alpha(#000000, .16)  0px, alpha(#000000, .16)  2px, transparent 2px, transparent 5px),
+    linear-gradient(to right, alpha(@bg, .97), alpha(@raise, .97));
+  background-size: 100% 24px, 24px 7px, 100% 100%, auto, auto, 100% 100%;
+  background-repeat: no-repeat, repeat-x, no-repeat, repeat, repeat, no-repeat;
+  background-position: left top, left bottom, left bottom, 0 0, 0 0, 0 0;
+  box-shadow: 0 8px 22px alpha(#000, .55);
+  animation: issue 260ms cubic-bezier(.2,.8,.25,1);
+}
+/* crítica: bandera roja, el auto detenido en la pista y la franja parpadeando */
+.notification-row .notification-background .notification.critical {
+  border-left-color: @warn;
+  background-image:
+    url("f1.svg"),
+    url("header-red.svg"),
+    url("kerb.svg"),
+    linear-gradient(to top, transparent 7px, #1c1c24 7px, #1c1c24 33px, alpha(#ffffff, .3) 33px, alpha(#ffffff, .3) 34px, transparent 34px),
+    repeating-linear-gradient(45deg,  alpha(#ffffff, .022) 0px, alpha(#ffffff, .022) 2px, transparent 2px, transparent 5px),
+    repeating-linear-gradient(-45deg, alpha(#000000, .16)  0px, alpha(#000000, .16)  2px, transparent 2px, transparent 5px),
+    linear-gradient(to right, alpha(@bg, .97), alpha(@raise, .97));
+  background-size: 167px 34px, 100% 24px, 24px 7px, 100% 100%, auto, auto, 100% 100%;
+  background-repeat: no-repeat, no-repeat, repeat-x, no-repeat, repeat, repeat, no-repeat;
+  background-position: 6% calc(100% - 5px), left top, left bottom, left bottom, 0 0, 0 0, 0 0;
+  box-shadow: 0 8px 22px alpha(#000, .55), 0 0 22px alpha(@warn, .5);
+  animation: alarm 1s steps(2) infinite, issue 260ms cubic-bezier(.2,.8,.25,1);
 }
 
 .notification-row .notification-background .notification .notification-default-action {
-  padding: 14px 16px 38px 18px;
+  padding: 34px 16px 54px 16px;
   margin: 0;
-  border-radius: 3px;
+  border-radius: 0;
   background: transparent;
-  color: @ink;
+  color: @fg;
   border: none;
   box-shadow: none;
 }
-.notification-row .notification-background .notification .notification-default-action:hover { background: alpha(@accent, .06); }
+.notification-row .notification-background .notification .notification-default-action:hover { background: alpha(@accent, .07); }
 
-/* talón: imagen/ícono separado por línea perforada */
 .notification-row .notification-background .notification .notification-default-action .notification-content .image {
   -gtk-icon-size: 48px;
   margin: 0;
@@ -91,61 +111,64 @@ notificationwindow, blankwindow, .floating-notifications { background: transpare
   -gtk-icon-size: 16px; margin: 4px; background: transparent;
 }
 
-.notification-row .notification-background .notification .notification-default-action .notification-content .text-box label { color: @ink; }
+.notification-row .notification-background .notification .notification-default-action .notification-content .text-box label { color: @fg; }
 .notification-row .notification-background .notification .notification-default-action .notification-content .text-box .summary {
-  font-family: "Anton", sans-serif;
-  font-size: 17px;
-  letter-spacing: 2px;
-  color: @ink;
+  font-family: "Titillium Web", sans-serif;
+  font-weight: 900;
+  font-size: 19px;
+  letter-spacing: .5px;
+  color: @fg;
 }
 .notification-row .notification-background .notification .notification-default-action .notification-content .text-box .time {
-  font-size: 9px;
-  letter-spacing: 2px;
-  color: alpha(@ink2, .6);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: @accent;
   margin-right: 26px;
 }
 .notification-row .notification-background .notification .notification-default-action .notification-content .text-box .body {
-  font-size: 12px;
-  color: alpha(@ink2, .85);
-  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: alpha(@dim, .95);
+  margin-top: 2px;
 }
 .notification-row .notification-background .notification .notification-default-action .notification-content .body-image {
-  border-radius: 2px; margin-top: 8px; border: 2px solid alpha(@ink2, .2);
+  border-radius: 0; margin-top: 8px; border: 2px solid alpha(@line, .3);
 }
 
-/* línea perforada del talón: va en el overlay que envuelve la imagen, no en .image
-   (swaync escala la imagen al tamaño natural del widget, márgenes incluidos, y la deforma) */
+/* separador fino entre la imagen y el texto (va en el overlay, no en .image,
+   porque swaync escala la imagen al tamaño natural del widget y la deforma) */
 .notification-row .notification-background .notification .notification-default-action .notification-content overlay {
   margin-right: 14px;
-  padding-right: 16px;
-  border-right: 2px dashed alpha(@ink2, .35);
+  padding-right: 14px;
+  border-right: 2px solid alpha(@line, .35);
 }
 
-/* barra de progreso (volumen, brillo) */
+/* barra de progreso (volumen, brillo) = barra de velocidad */
 .notification-row .notification-background .notification .notification-default-action .notification-content progressbar { margin-top: 10px; min-height: 6px; }
 progressbar trough { background: alpha(@line, .3); border-radius: 0; min-height: 6px; }
 progressbar progress { background: linear-gradient(to right, @accent, @neon); border-radius: 0; min-height: 6px; }
 
-/* acciones = botones de taquilla */
-.notification-row .notification-background .notification .notification-alt-actions { margin: -20px 16px 40px; background: transparent; }
+/* acciones */
+.notification-row .notification-background .notification .notification-alt-actions { margin: -36px 16px 56px; background: transparent; }
 .notification-row .notification-background .notification .notification-action { background: transparent; border: none; }
 .notification-row .notification-background .notification .notification-action > button {
-  background: transparent; color: @ink; border: 1.5px solid alpha(@ink2, .4); border-radius: 2px;
-  font-size: 10px; letter-spacing: 2px; padding: 4px 10px; box-shadow: none; text-shadow: none;
+  background: transparent; color: @fg; border: 1.5px solid alpha(@line, .5); border-radius: 0;
+  font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 4px 12px; box-shadow: none; text-shadow: none;
 }
-.notification-row .notification-background .notification .notification-action > button:hover { background: @accent; color: @paper; border-color: @accent; }
+.notification-row .notification-background .notification .notification-action > button:hover { background: @accent; color: @bg; border-color: @accent; }
 
 .close-button {
-  background: @ink; color: @paper; border-radius: 0; min-width: 20px; min-height: 20px;
-  margin: 10px 12px; padding: 0; border: none; box-shadow: none;
+  background: @raise; color: @fg; border-radius: 0; min-width: 20px; min-height: 20px;
+  margin: 30px 10px; padding: 0; border: none; box-shadow: none;
 }
 .close-button:hover { background: @accent; }
 
 /* grupos */
 .notification-group { background: transparent; }
-.notification-group .notification-group-headers .notification-group-header { color: #aab4f2; font-size: 10px; letter-spacing: 2px; }
+.notification-group .notification-group-headers .notification-group-header { color: #dbc0c1; font-size: 10px; letter-spacing: 2px; }
 .notification-group .notification-group-headers .notification-group-icon { color: @accent; }
-.notification-group .notification-group-buttons button { background: @raise; color: #f2ead8; border-radius: 0; border: 1.5px solid alpha(@line, .4); }
+.notification-group .notification-group-buttons button { background: @raise; color: #f8dcdc; border-radius: 0; border: 1.5px solid alpha(@line, .4); }
 
 /* ---------- centro de avisos (SUPER+N) ---------- */
 .control-center {
@@ -154,34 +177,34 @@ progressbar progress { background: linear-gradient(to right, @accent, @neon); bo
   border-radius: 0;
   margin: 10px;
   padding: 6px 4px;
-  color: #f2ead8;
+  color: #f8dcdc;
 }
 .control-center .control-center-list { background: transparent; }
-.control-center .control-center-list-placeholder { color: alpha(#aab4f2, .5); }
-.control-center .control-center-list-placeholder label { font-family: "Anton", sans-serif; font-size: 26px; letter-spacing: 5px; }
+.control-center .control-center-list-placeholder { color: alpha(#dbc0c1, .5); }
+.control-center .control-center-list-placeholder label { font-family: "Titillium Web Black", sans-serif; font-size: 26px; letter-spacing: 5px; }
 
 .widget { margin: 6px 12px; }
-.widget-title > label { font-family: "Anton", sans-serif; font-size: 22px; letter-spacing: 3px; color: #f2ead8; }
+.widget-title > label { font-family: "Titillium Web Black", sans-serif; font-size: 22px; letter-spacing: 3px; color: #f8dcdc; }
 .widget-title > button, .widget-buttons-grid flowboxchild > button {
-  background: transparent; color: #aab4f2; border: 1.5px solid alpha(@line, .4); border-radius: 2px;
+  background: transparent; color: #dbc0c1; border: 1.5px solid alpha(@line, .4); border-radius: 2px;
   font-size: 10px; letter-spacing: 2px; padding: 4px 12px; box-shadow: none;
 }
-.widget-title > button:hover { border-color: @accent; color: #f2ead8; }
-.widget-dnd label { color: #aab4f2; font-size: 10px; letter-spacing: 2px; }
+.widget-title > button:hover { border-color: @accent; color: #f8dcdc; }
+.widget-dnd label { color: #dbc0c1; font-size: 10px; letter-spacing: 2px; }
 .widget-dnd switch { background: alpha(@line, .3); border-radius: 0; border: none; }
 .widget-dnd switch:checked { background: @accent; }
-.widget-dnd switch slider { background: #f2ead8; border-radius: 0; }
-.widget-label > label { color: #aab4f2; font-size: 10px; letter-spacing: 3px; }
+.widget-dnd switch slider { background: #f8dcdc; border-radius: 0; }
+.widget-label > label { color: #dbc0c1; font-size: 10px; letter-spacing: 3px; }
 
-.widget-slider label, .widget-volume label, .widget-backlight label { color: #aab4f2; font-size: 10px; letter-spacing: 2px; }
-.widget-volume, .widget-backlight { background: #12153a; border: 1.5px solid alpha(@line, .35); padding: 6px 10px; }
+.widget-slider label, .widget-volume label, .widget-backlight label { color: #dbc0c1; font-size: 10px; letter-spacing: 2px; }
+.widget-volume, .widget-backlight { background: #261818; border: 1.5px solid alpha(@line, .35); padding: 6px 10px; }
 scale trough { background: alpha(@line, .3); border-radius: 0; min-height: 4px; }
 scale highlight { background: linear-gradient(to right, @accent, @neon); border-radius: 0; }
-scale slider { background: #f2ead8; border-radius: 0; min-width: 8px; min-height: 14px; box-shadow: 0 0 6px @accent; }
+scale slider { background: #f8dcdc; border-radius: 0; min-width: 8px; min-height: 14px; box-shadow: 0 0 6px @accent; }
 
-.widget-mpris .widget-mpris-player { background: #12153a; border: 1.5px solid alpha(@line, .35); border-radius: 0; padding: 10px; }
-.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-title { font-family: "Anton", sans-serif; font-size: 16px; letter-spacing: 2px; color: #f2ead8; }
-.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-subtitle { color: #aab4f2; font-size: 11px; }
-.widget-mpris .widget-mpris-player .mpris-overlay button { color: #f2ead8; background: transparent; border-radius: 0; }
+.widget-mpris .widget-mpris-player { background: #261818; border: 1.5px solid alpha(@line, .35); border-radius: 0; padding: 10px; }
+.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-title { font-family: "Titillium Web Black", sans-serif; font-size: 16px; letter-spacing: 2px; color: #f8dcdc; }
+.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-subtitle { color: #dbc0c1; font-size: 11px; }
+.widget-mpris .widget-mpris-player .mpris-overlay button { color: #f8dcdc; background: transparent; border-radius: 0; }
 .widget-mpris .widget-mpris-player .mpris-overlay button:hover { background: @accent; }
 .widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-album-art { border-radius: 0; }

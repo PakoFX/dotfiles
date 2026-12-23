@@ -1,0 +1,150 @@
+/* waybar · transmisión de F1 */
+@define-color bg     #0d0f24;
+@define-color pane   #12153a;
+@define-color raise  #1b1f4a;
+@define-color line   #6b79d6;
+@define-color dim    #aab4f2;
+@define-color fg     #f2ead8;
+@define-color accent #e33a8e;
+@define-color neon   #ff7cbd;
+@define-color green  #7fd6a8;
+@define-color yellow #f2c76b;
+@define-color warn   #d8323c;
+
+* {
+  font-family: "Titillium Web", "MartianMono Nerd Font Propo", sans-serif;
+  font-weight: 700;
+  font-size: 12px;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+}
+
+window#waybar {
+  background: rgba(13, 15, 36, 0.9);
+  border-bottom: 1.5px solid rgba(107, 121, 214, 0.35);
+  color: @fg;
+}
+
+tooltip {
+  background: @raise;
+  border: 1.5px solid @line;
+}
+tooltip label { color: @fg; }
+
+/* marca */
+#custom-brand {
+  font-family: "Titillium Web", sans-serif;
+  font-weight: 900;
+  font-size: 15px;
+  letter-spacing: 3px;
+  padding: 0 14px 0 16px;
+  margin-right: 8px;
+  border-right: 1.5px solid rgba(107, 121, 214, 0.35);
+}
+
+/* torre de posiciones */
+#workspaces { padding: 0 4px; }
+#workspaces button {
+  color: rgba(170, 180, 242, 0.55);
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  padding: 0 11px;
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 2px solid transparent;
+  transition: all 200ms cubic-bezier(.2,.8,.25,1);
+}
+#workspaces button.visible,
+#workspaces button:not(.empty) { color: @dim; }
+#workspaces button.active {
+  color: @fg;
+  background: linear-gradient(to top, rgba(227, 58, 142, 0.18), transparent 70%);
+  border-bottom: 2px solid @accent;
+}
+#workspaces button.urgent { color: @warn; border-bottom-color: @warn; }
+#workspaces button:hover { background: @raise; color: @fg; }
+
+/* hora y estado de la pista */
+#custom-hora {
+  font-size: 12px;
+  padding: 0 4px 0 14px;
+}
+
+#custom-dep {
+  font-size: 12px;
+  padding: 0 14px 0 6px;
+}
+
+#custom-hora:hover, #custom-dep:hover { color: #ff7cbd; }
+
+/* telemetría: etiqueta chiquita arriba, valor abajo */
+#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #custom-gpu, #memory, #battery, #power-profiles-daemon, #temperature, #custom-fan {
+  padding: 0 9px;
+  font-size: 12px;
+}
+#battery.warning:not(.charging) { color: @yellow; }
+#battery.critical:not(.charging) { color: @warn; }
+#battery.charging { color: @green; }
+#power-profiles-daemon.performance { color: @accent; }
+#power-profiles-daemon.power-saver { color: @green; }
+#custom-gpu.rtx { color: @green; }
+#custom-fan.max { color: @accent; }
+#custom-fan.silencio { color: @green; }
+#temperature.critical { color: @warn; }
+#pulseaudio.muted, #network.disconnected { color: @warn; }
+
+#tray { padding: 0 10px; }
+#tray > .needs-attention { background: @warn; }
+
+#custom-power {
+  color: @accent;
+  font-size: 15px;
+  padding: 0 16px 0 12px;
+  margin-left: 6px;
+  border-left: 1.5px solid rgba(107, 121, 214, 0.35);
+}
+#custom-power:hover { color: @neon; }
+
+/* ---- sliders de volumen / brillo (se despliegan al pasar el mouse) ---- */
+#backlight { padding: 0 9px; font-size: 11px; }
+#pulseaudio-slider, #backlight-slider { padding: 0 4px 0 10px; }
+#pulseaudio-slider slider, #backlight-slider slider {
+  min-height: 12px; min-width: 6px;
+  background: @fg; border-radius: 0; box-shadow: 0 0 6px @accent;
+  border: none; margin: -4px 0;
+}
+#pulseaudio-slider trough, #backlight-slider trough {
+  min-height: 4px; min-width: 90px;
+  background: rgba(107, 121, 214, 0.35); border-radius: 0;
+}
+#pulseaudio-slider highlight, #backlight-slider highlight {
+  background: linear-gradient(to right, @accent, @neon); border-radius: 0;
+}
+#pulseaudio:hover, #backlight:hover { color: @neon; }
+
+#custom-notif { font-family: "MartianMono Nerd Font Propo"; font-weight: normal; font-size: 15px; padding: 0 10px; color: #aab4f2; }
+#custom-notif.notification, #custom-notif.dnd-notification { color: #f2ead8; }
+#custom-notif.dnd-none, #custom-notif.dnd-notification { color: #6b79d6; }
+
+/* ---- radio del equipo (mpris) + ecualizador (cava) ---- */
+#mpris {
+  padding: 0 10px 0 12px;
+  margin-left: 6px;
+  font-size: 11px;
+  color: @fg;
+  border-left: 1.5px solid rgba(107, 121, 214, 0.35);
+}
+#mpris.paused { color: rgba(170, 180, 242, 0.6); }
+#mpris:hover { color: @neon; }
+#custom-cava {
+  padding: 0 12px 0 2px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: @accent;
+  text-shadow: 0 0 6px rgba(227, 58, 142, 0.6);
+}
+
+/* CEL: verde mientras carga, rojo con poca batería */
+#custom-cel.cargando { color: @green; }
+#custom-cel.bajo { color: @warn; }

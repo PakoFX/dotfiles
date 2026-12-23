@@ -10,4 +10,4 @@ user = "greeter"
 
 [initial_session]
 command = "start-hyprland"
-user = "wander"
+user = "pakofx"
