@@ -98,7 +98,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/code4u/wall/start")   -- fondo animado (mpvpaper) o estático (hyprpaper)
     hl.exec_cmd("~/.config/code4u/wall/pausa vigilar")   -- detiene el fondo detrás de ventanas sin transparencia
     hl.exec_cmd("~/.config/code4u/barra/tamano arrancar")   -- waybar con el tamaño de Ajustes → Apariencia
-    hl.exec_cmd("~/.config/code4u/avisos")   -- avisos tipo boleto
+    hl.exec_cmd("~/.config/code4u/avisos arrancar")   -- avisos tipo boleto
     hl.exec_cmd("hypridle")
     hl.exec_cmd("hyprsunset")   -- luz nocturna automática (~/.config/hypr/hyprsunset.conf)
     -- paneles de la barra cargados en segundo plano para que abran al instante (~60 MB cada uno, 0 % CPU en reposo)
