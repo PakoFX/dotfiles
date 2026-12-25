@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # CODE4U · capturas
-#   shot region   → seleccionas un área
+#   shot region   → pone la pantalla en pausa y eliges: ÁREA, VENTANA o COMPLETA (captura/captura)
 #   shot window   → ventana activa
 #   shot screen   → pantalla completa
-#   shot edit     → seleccionas un área y abre directo el editor (satty)
+#   shot edit     → igual que region, pero abre directo el editor (satty)
 # Siempre: guarda en ~/Imágenes/Capturas, copia al portapapeles, suena y avisa.
 set -u
 DIR="$(xdg-user-dir PICTURES)/Capturas"; mkdir -p "$DIR"
@@ -11,8 +11,30 @@ FILE="$DIR/Captura_$(date +%F_%H%M%S).png"
 SFX="$HOME/.config/code4u/sfx/play"
 slurp_c4(){ slurp -b 0d0f2488 -c e33a8eff -s e33a8e1a -w 2 -B 0d0f2400 "$@"; }
 
+# Primero la foto y después elegir: lo que se ve al presionar la tecla es lo que queda, aunque la pantalla cambie.
+pausa(){
+  local tmp mons m r
+  tmp=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/code4u-captura.XXXXXX") || return 1
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+  hyprctl monitors -j > "$tmp/monitors.json"
+  mapfile -t mons < <(sed -n 's/^    "name": "\(.*\)",$/\1/p' "$tmp/monitors.json")
+  for m in "${mons[@]}"; do grim -t ppm -o "$m" "$tmp/$m.ppm" & done
+  [ "${#mons[@]}" -gt 1 ] && grim -t ppm "$tmp/todo.ppm" &
+  hyprctl clients -j > "$tmp/clients.json"
+  wait
+  # gtk4-layer-shell tiene que cargarse antes que libwayland
+  LD_PRELOAD="/usr/lib/libgtk4-layer-shell.so${LD_PRELOAD:+ $LD_PRELOAD}" \
+    "$HOME/.config/code4u/captura/captura" "$tmp" "$FILE"; r=$?
+  rm -rf "$tmp"
+  return $r
+}
+
 case "${1:-region}" in
-  region|edit) GEO=$(slurp_c4) || exit 0; sleep 0.15; grim -g "$GEO" "$FILE" ;;   # espera a que se quite el overlay
+  region|edit) pausa; R=$?
+               [ "$R" = 3 ] && exit 0   # cancelada
+               # si el selector falla, el método anterior (sin pausa) antes que quedarse sin captura
+               [ "$R" = 0 ] || { GEO=$(slurp_c4) || exit 0; sleep 0.15; grim -g "$GEO" "$FILE"; } ;;
   window)      GEO=$(hyprctl activewindow -j | python3 -c 'import json,sys;w=json.load(sys.stdin);print("%d,%d %dx%d" % (*w["at"], *w["size"]))' 2>/dev/null)
                # sin ventana activa se avisa; nunca se captura toda la pantalla en su lugar
                [ -n "$GEO" ] || { notify-send -a CAPTURA "SIN CAPTURA" "No hay ninguna ventana activa."; exit 1; }

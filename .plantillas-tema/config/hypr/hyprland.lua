@@ -610,6 +610,7 @@ hl.layer_rule({ name = "nl-notifs",   match = { namespace = "^notifications$" },
 hl.layer_rule({ name = "nl-swaync",   match = { namespace = "^swaync-control-center$" }, animation = "slide right" })
 -- slurp (selección de capturas): sin animación al cerrar, si no el borde magenta sale en la foto
 hl.layer_rule({ name = "nl-slurp",    match = { namespace = "^selection$" },     no_anim = true })
+hl.layer_rule({ name = "nl-captura",  match = { namespace = "^code4u-captura$" }, no_anim = true })   -- capturas: la pausa aparece de golpe
 hl.layer_rule({ name = "nl-bar",      match = { namespace = "^waybar$" },        animation = "slide top" })
 hl.layer_rule({ name = "nl-paneles",  match = { namespace = "^code4u-(reloj|red|bt|cel|audio)$" }, animation = "slide top" }) -- calendario, alarmas, red, Bluetooth, CEL y mezclador bajan desde la barra
 

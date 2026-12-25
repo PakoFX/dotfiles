@@ -1,0 +1,23 @@
+/* Selector de capturas · mismo estilo que los paneles de la barra.
+   La paleta es la de CODE4U: `wall/theme` la cambia por la del fondo
+   (plantilla en ~/dotfiles/.plantillas-tema). El rojo #d8323c es fijo: el único acento. */
+window.captura { background: transparent; }
+
+/* el color es el del borde de la selección y su medida */
+.lienzo { color: #ffdadb; font-family: "Titillium Web", sans-serif; font-size: 14px; font-weight: 700; }
+
+.barra {
+  background: #1d1010;
+  border: 1px solid #423031;
+  border-top: 3px solid #d8323c;
+  border-radius: 2px;
+  padding: 8px;
+}
+.barra button {
+  background: transparent; color: #f8dcdc; border: none; box-shadow: none; border-radius: 2px;
+  min-height: 36px; padding: 0 16px;
+  font-family: "Titillium Web", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 14px; font-weight: 700; letter-spacing: 1px;
+}
+.barra button:hover { background: #423031; }
+.barra button.activo { background: #d8323c; color: #ffffff; }
