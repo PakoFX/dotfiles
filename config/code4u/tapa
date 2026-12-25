@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Qué hacer al cerrar la tapa de la laptop (Ajustes → Energía y batería).
+#   tapa                                    → dice la opción actual («sistema» si la decide systemd)
+#   tapa poner nada|bloquear|suspender|apagar
+#   tapa cerrada                            → la ejecuta (lo llama hyprland.lua al cerrar la tapa)
+# Solo actúa si systemd-logind ignora la tapa (system/logind/50-tapa.conf); si no, se harían las dos cosas.
+# Sin elegir nada, suspende: lo mismo que hace systemd de fábrica.
+ignorada(){ [ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager HandleLidSwitch 2>/dev/null)" = 's "ignore"' ]; }
+F="${XDG_STATE_HOME:-$HOME/.local/state}/code4u/tapa"
+op=$(cat "$F" 2>/dev/null)
+case "$op" in nada|bloquear|suspender|apagar) ;; *) op=suspender ;; esac
+case "$1" in
+  "") if ignorada; then echo "$op"; else echo sistema; fi ;;
+  poner)
+    case "$2" in nada|bloquear|suspender|apagar) ;; *) echo "uso: tapa poner nada|bloquear|suspender|apagar"; exit 1 ;; esac
+    mkdir -p "$(dirname "$F")" && echo "$2" > "$F" ;;
+  cerrada)
+    ignorada || exit 0
+    case "$op" in
+      bloquear)  pidof hyprlock >/dev/null || exec hyprlock ;;
+      suspender) systemctl suspend ;;   # hypridle bloquea antes de dormir
+      apagar)    systemctl poweroff ;;
+    esac ;;
+  *) echo "uso: tapa [poner nada|bloquear|suspender|apagar | cerrada]"; exit 1 ;;
+esac

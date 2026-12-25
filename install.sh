@@ -114,6 +114,11 @@ if [ ! -f "$HOME/.config/hypr/wall/code4u-loop.mp4" ] && command -v uv >/dev/nul
 fi
 
 if [ $SYS = 1 ]; then
+  # laptops: systemd ignora la tapa y lo que pasa al cerrarla se elige en Ajustes → Energía (config/code4u/tapa)
+  if [ -d /proc/acpi/button/lid ]; then
+    sudo install -Dm644 "$DOTS/system/logind/50-tapa.conf" /etc/systemd/logind.conf.d/50-tapa.conf
+    sudo systemctl reload systemd-logind
+  fi
   # laptops HP (hp-wmi): FAN sin sudo
   if grep -qx hp /sys/class/hwmon/hwmon*/name 2>/dev/null; then
     sudo install -Dm644 "$DOTS/hardware/hp/91-code4u-fans.rules" /etc/udev/rules.d/91-code4u-fans.rules

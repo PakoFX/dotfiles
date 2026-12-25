@@ -62,7 +62,8 @@ git pull
 ```
 
 Después **cierra sesión y vuelve a entrar**: los paneles de la barra y los avisos arrancan con la sesión.
-En laptops HP o con NVIDIA agrega `--system` (pide sudo) para los permisos de `hardware/README.md`.
+En laptops agrega `--system` (pide sudo): permite elegir qué pasa al cerrar la tapa (Ajustes → Energía) y, en HP o
+con NVIDIA, da los permisos de `hardware/README.md`.
 
 ## Atajos
 

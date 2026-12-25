@@ -338,6 +338,7 @@ hl.bind(mainMod .. " + SHIFT + C",   hl.dsp.exec_cmd("~/.config/code4u/color")) 
 hl.bind(mainMod .. " + period",      hl.dsp.exec_cmd("~/.config/code4u/emoji"))         -- emojis, como en Windows
 hl.bind(mainMod .. " + SHIFT + L",   hl.dsp.exec_cmd("~/.config/code4u/luz"))           -- luz nocturna
 hl.bind("XF86Calculator",            hl.dsp.exec_cmd("gnome-calculator"))
+hl.bind("switch:on:Lid Switch",      hl.dsp.exec_cmd("~/.config/code4u/tapa cerrada"), { locked = true })   -- al cerrar la tapa (Ajustes → Energía)
 
 -- Foco con flechas
 hl.bind(mainMod .. " + left",  hl.dsp.focus({ direction = "left" }))
