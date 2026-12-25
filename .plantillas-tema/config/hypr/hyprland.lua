@@ -348,7 +348,8 @@ hl.animation({ leaf = "windowsOut", enabled = true, speed = 3,   bezier = "board
 hl.animation({ leaf = "fade",       enabled = true, speed = 3,   bezier = "board" })
 hl.animation({ leaf = "layers",     enabled = true, speed = 4,   bezier = "board", style = "slide" })
 hl.animation({ leaf = "workspaces", enabled = true, speed = 4,   bezier = "board", style = "slide" })
-hl.animation({ leaf = "borderangle",enabled = true, speed = 100, bezier = "linear", style = "loop" })
+-- sin giro del borde: con style = "loop" Hyprland redibuja todo el tiempo aunque nada se mueva (gasta batería)
+hl.animation({ leaf = "borderangle",enabled = false })
 
 hl.config({
     dwindle = { preserve_split = true },
