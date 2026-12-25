@@ -71,7 +71,7 @@ tooltip label { color: @fg; }
 }
 
 /* módulos: etiqueta chiquita arriba, valor abajo */
-#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #custom-gpu, #memory, #battery, #power-profiles-daemon, #custom-fan {
+#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #custom-gpu, #memory, #battery, #custom-modo, #custom-fan {
   padding: 0 9px;
   font-size: 11px;
 }
@@ -85,8 +85,8 @@ tooltip label { color: @fg; }
 #custom-gpu.rtx { color: @green; }
 #custom-fan.max { color: @accent; }
 #custom-fan.silencio { color: @green; }
-#power-profiles-daemon.performance { color: @accent; }
-#power-profiles-daemon.power-saver { color: @green; }
+#custom-modo.performance { color: @accent; }
+#custom-modo.power-saver { color: @green; }
 #pulseaudio.muted, #network.disconnected { color: @warn; }
 
 #tray { padding: 0 10px; }

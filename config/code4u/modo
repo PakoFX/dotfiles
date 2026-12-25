@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# CODE4U · MODO de energía en la barra (reemplaza al módulo power-profiles-daemon de waybar,
+# que con cada clic pasa al siguiente y no deja elegir) — uso: modo [escuchar|menu|eco|bal|max]
+PP="net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile"
+perfil_get(){ perfil=$(busctl get-property $PP 2>/dev/null); perfil=${perfil#*\"}; perfil=${perfil%\"*}; }
+perfil_set(){
+  if busctl set-property $PP s "$1"; then notify-send -a OSD "MODO" "$2"
+  else notify-send -a OSD -u critical "MODO" "No se pudo cambiar"; exit 1; fi
+}
+ANTES="${XDG_STATE_HOME:-$HOME/.local/state}/code4u/fan-perfil-antes"   # al que regresa FAN cuando sales de ECO
+pintar(){
+  perfil_get
+  case "$perfil" in balanced|performance) mkdir -p "${ANTES%/*}"; echo "$perfil" > "$ANTES" ;; esac
+  case "$perfil" in
+    power-saver) t=ECO ;; performance) t=MAX ;; balanced) t=BAL ;;
+    *) echo '{"text":"","class":"none"}'; return ;;
+  esac
+  printf '{"text":"%s","class":"%s","tooltip":"Modo de energía · clic para elegir"}\n' "$t" "$perfil"
+}
+
+case "${1:-menu}" in
+  escuchar)   # se queda abierto: la barra cambia al instante, venga el cambio de donde venga
+    pintar
+    while read -r linea; do
+      case "$linea" in *ActiveProfile*|*"is owned by"*) pintar; pkill -RTMIN+13 -x waybar ;; esac   # FAN depende del perfil
+    done < <(exec gdbus monitor --system --dest net.hadess.PowerProfiles --object-path /net/hadess/PowerProfiles 2>/dev/null) ;;
+  menu)
+    perfil_get
+    case "$perfil" in power-saver) i=0 ;; performance) i=2 ;; *) i=1 ;; esac
+    op=("ECO · ahorro" "BAL · equilibrado")   # MAX solo si la computadora tiene ese perfil
+    case "$(busctl get-property ${PP% *} Profiles 2>/dev/null)" in *'"performance"'*) op+=("MAX · rendimiento") ;; esac
+    case "$("$HOME/.config/code4u/menu-barra" MODO "$i" "${op[@]}")" in
+      0) "$0" eco ;; 1) "$0" bal ;; 2) "$0" max ;;
+    esac ;;
+  eco) perfil_set power-saver "Ahorro (ECO)" ;;
+  bal) perfil_set balanced "Equilibrado" ;;
+  max) perfil_set performance "Rendimiento (MAX)" ;;
+  *) echo "uso: modo [escuchar|menu|eco|bal|max]" >&2; exit 2 ;;
+esac
