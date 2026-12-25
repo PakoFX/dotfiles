@@ -627,9 +627,5 @@ hl.window_rule({
     opacity = glass(0.75, 0.68),
 })
 
--- Discord: además del vidrio del CSS, un extra de transparencia de ventana
-hl.window_rule({
-    name    = "vesktop-glass",
-    match   = { class = "^(vesktop|discord)$" },
-    opacity = glass(0.85, 0.78),
-})
+-- Discord: sin opacidad de ventana, para que fotos y transmisiones se vean sólidas.
+-- El vidrio de los fondos lo pone solo el CSS (vesktop/settings/quickCss.css).

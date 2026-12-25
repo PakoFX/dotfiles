@@ -6,7 +6,7 @@
 #   vidrio aplicar          → vuelve a aplicar lo guardado (lo usa el arranque)
 #
 # Se guarda en ~/.local/state/code4u/vidrio y lo leen:
-#   - hyprland.lua (opacidad de Thunar/Spotify/Discord y el blur) → se recarga Hyprland
+#   - hyprland.lua (opacidad de Thunar/Spotify y el blur) → se recarga Hyprland
 #   - kitty, por include de ~/.config/kitty/vidrio.conf          → se recarga kitty
 import os, subprocess, sys
 

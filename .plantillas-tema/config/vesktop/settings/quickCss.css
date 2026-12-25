@@ -105,3 +105,8 @@ html, body { background: transparent !important; }
 [class*="backdrop_"] { background: rgba(9, 11, 28, 0.88) !important; }
 [class*="imagePreview"], [class*="carouselModal"], [class*="mediaModal"] { background: transparent !important; }
 [class*="channelTextArea_"] [class*="scrollableContainer_"] { background: var(--c4-glass-pane) !important; }
+/* transmisiones y videos: siempre sólidos, sin wallpaper detrás */
+video { background: #000 !important; opacity: 1 !important; }
+/* llamada: el fondo alrededor de los recuadros es translúcido (en pantalla completa se queda negro) */
+[class*="wrapper_"]:not([class*="fullScreen_"]) > [class*="callContainer_"] { background: var(--c4-glass-bg) !important; }
+[class*="wrapper_"]:not([class*="fullScreen_"]) > [class*="callContainer_"] [class*="root_"]:has([class*="videoControls_"]) { background: transparent !important; }
