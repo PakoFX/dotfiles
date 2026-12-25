@@ -3,4 +3,5 @@ Description=Avisos de batería baja
 
 [Service]
 Type=oneshot
+LogLevelMax=notice
 ExecStart=%h/.config/code4u/bateria

@@ -12,15 +12,11 @@ if [ "$cap" -le 5 ] && [ "$last" -gt 5 ]; then
   echo 5 > "$F"
   notify-send -a BATERÍA -u critical -i battery-empty "Batería al $cap %" "Suspendiendo en 30 s. Conecta el cargador para evitarlo."
   sleep 30
-  # si no llegó a dormirse (falló, algo lo impidió o conectaste el cargador), se deja listo para reintentar
-  veces(){ cat /sys/power/suspend_stats/success 2>/dev/null || echo 0; }
-  antes=$(veces)
-  if [ "$(cat /sys/class/power_supply/BAT*/status | head -1)" = Discharging ] && systemctl suspend; then
-    sleep 15   # systemctl regresa antes de que la compu se duerma
-    [ "$(veces)" -gt "$antes" ] || echo 10 > "$F"
-  else
-    echo 10 > "$F"
+  if [ "$(cat /sys/class/power_supply/BAT*/status | head -1)" = Discharging ]; then
+    systemctl suspend && sleep 15   # systemctl regresa antes de que la compu se duerma
   fi
+  # siempre se deja listo para repetir: si despierta sin cargador, avisa otra vez y se vuelve a dormir
+  echo 10 > "$F"
 elif [ "$cap" -le 10 ] && [ "$last" -gt 10 ]; then
   echo 10 > "$F"
   notify-send -a BATERÍA -u critical -i battery-caution "Batería al $cap %" "Conecta el cargador. Al 5 % se suspende sola."
