@@ -1,0 +1,22 @@
+/* menú chico bajo MODO y FAN en la barra (lo abre menu-barra, que pone x-offset) */
+configuration { font: "Titillium Web SemiBold 10"; show-icons: false; kb-cancel: "Escape,Super_L"; }
+
+* {
+  bg: #1d1010f2; pane: #261818; raise: #2b1c1c;
+  line: #f6b8a9; dim: #dbc0c1; fg: #f8dcdc; accent: #ffb2b7;
+  background-color: transparent; text-color: @fg;
+}
+window {
+  location: north west; anchor: north west; x-offset: 8px; y-offset: 4px;
+  width: 270px;
+  background-color: @raise; border: 2px; border-color: @line; border-radius: 0;
+  padding: 14px;
+}
+mainbox { spacing: 10px; children: [ inputbar, listview ]; }
+inputbar { children: [ prompt ]; padding: 0 0 8px 0; border: 0 0 1px dash 0; border-color: #f6b8a959; }
+prompt { font: "Titillium Web Black 14"; text-color: @accent; }
+listview { lines: 3; fixed-height: false; spacing: 4px; scrollbar: false; }
+element { children: [ element-text ]; padding: 9px 12px; border: 0 0 0 3px; border-color: transparent; }
+element-text { font: "Titillium Web SemiBold 12"; text-color: @dim; background-color: transparent; }
+element selected { background-color: #ffb2b733; border-color: @accent; }
+element selected element-text { text-color: @fg; }

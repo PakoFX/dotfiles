@@ -6,7 +6,7 @@
   "spacing": 0,
   "modules-left": ["custom/brand", "hyprland/workspaces", "mpris", "custom/cava"],
   "modules-center": ["custom/hora", "custom/dep"],
-  "modules-right": ["tray", "custom/teclado", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "custom/gpu", "memory", "battery", "power-profiles-daemon", "temperature", "custom/fan", "custom/notif", "custom/power"],
+  "modules-right": ["tray", "custom/teclado", "network", "custom/bt", "custom/cel", "group/audio", "group/light", "cpu", "custom/gpu", "memory", "battery", "custom/modo", "temperature", "custom/fan", "custom/notif", "custom/power"],
 
   "custom/brand": {
     "format": "VICTUS",
@@ -193,11 +193,13 @@
     "tooltip-format": "{timeTo}"
   },
 
-  "power-profiles-daemon": {
-    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>MODO</span>\n{icon}",
-    "format-icons": { "default": "BAL", "performance": "MAX", "balanced": "BAL", "power-saver": "ECO" },
-    "tooltip-format": "Perfil: {profile} · clic para cambiar",
-    "justify": "right"
+  "custom/modo": {
+    "exec": "~/.config/code4u/modo escuchar",   // se queda abierto y avisa cada cambio de perfil
+    "return-type": "json",
+    "format": "<span size='7pt' foreground='#dbc0c1' letter_spacing='1600'>MODO</span>\n{}",
+    "restart-interval": 5,
+    "justify": "right",
+    "on-click": "~/.config/code4u/modo menu"
   },
 
   "temperature": {
@@ -216,7 +218,7 @@
     "interval": 5,
     "signal": 13,               // se refresca al cambiar con clic (pkill -RTMIN+13 waybar)
     "justify": "right",
-    "on-click": "~/.config/code4u/fan toggle"
+    "on-click": "~/.config/code4u/fan menu"
   },
 
   "custom/notif": {

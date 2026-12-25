@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# CODE4U · menú chico bajo un botón de la barra (lo usan MODO y FAN).
+#   menu-barra <título> <fila actual> <opción>...   → imprime el número de la opción elegida (nada si se cancela)
+# Otro clic en el mismo botón lo cierra; un clic en el otro botón cambia de menú.
+titulo=$1; actual=$2; shift 2
+ANCHO=270   # igual que «width» en menu-barra.rasi
+if pgrep -xa rofi >/dev/null; then
+  pgrep -xa rofi | grep -q -- "-p $titulo -theme .*menu-barra.rasi" && mismo=1
+  pkill -x rofi
+  [ -n "$mismo" ] && exit 0
+  for _ in {1..20}; do pgrep -x rofi >/dev/null || break; sleep 0.02; done
+fi
+"$HOME/.config/code4u/solo_uno.py"; swaync-client -cp -sw >/dev/null 2>&1   # cierra los paneles de la barra
+
+# centrado bajo el puntero, sin salirse de la pantalla
+read -r x pantalla < <(python3 - "$ANCHO" <<'PY'
+import json, subprocess, sys
+leer = lambda c: json.loads(subprocess.run(["hyprctl", c, "-j"], capture_output=True, text=True).stdout)
+w, p = int(sys.argv[1]), leer("cursorpos")
+px, py = p["x"], p["y"]
+def tam(m):
+    a, h = m["width"] / m["scale"], m["height"] / m["scale"]
+    return (h, a) if m["transform"] % 2 else (a, h)
+mons = leer("monitors")
+# el monitor donde está el puntero; si no se encuentra, el enfocado
+m = next((m for m in mons if 0 <= px - m["x"] < tam(m)[0] and 0 <= py - m["y"] < tam(m)[1]), None) \
+    or next(m for m in mons if m["focused"])
+ancho = tam(m)[0]
+print(int(max(8, min(px - m["x"] - w / 2, ancho - w - 8))), m["name"])
+PY
+)
+
+i=0
+for o in "$@"; do
+  [ "$i" = "$actual" ] && echo "$o   ●" || echo "$o"
+  i=$((i + 1))
+done | rofi -dmenu -i -no-custom -p "$titulo" -theme "$HOME/.config/code4u/menu-barra.rasi" \
+  ${pantalla:+-monitor "$pantalla"} -theme-str "window { x-offset: ${x:-8}px; }" -format i -selected-row "$actual" \
+  -hover-select -me-select-entry "" -me-accept-entry MousePrimary

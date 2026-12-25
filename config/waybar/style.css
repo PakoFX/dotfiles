@@ -79,15 +79,15 @@ tooltip label { color: @fg; }
 #custom-hora:hover, #custom-dep:hover { color: #ffdadb; }
 
 /* telemetría: etiqueta chiquita arriba, valor abajo */
-#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #custom-gpu, #memory, #battery, #power-profiles-daemon, #temperature, #custom-fan {
+#custom-teclado, #network, #custom-bt, #custom-cel, #pulseaudio, #cpu, #custom-gpu, #memory, #battery, #custom-modo, #temperature, #custom-fan {
   padding: 0 9px;
   font-size: 12px;
 }
 #battery.warning:not(.charging) { color: @yellow; }
 #battery.critical:not(.charging) { color: @warn; }
 #battery.charging { color: @green; }
-#power-profiles-daemon.performance { color: @accent; }
-#power-profiles-daemon.power-saver { color: @green; }
+#custom-modo.performance { color: @accent; }
+#custom-modo.power-saver { color: @green; }
 #custom-gpu.rtx { color: @green; }
 #custom-fan.max { color: @accent; }
 #custom-fan.silencio { color: @green; }

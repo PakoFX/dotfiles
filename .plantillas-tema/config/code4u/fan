@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# CODE4U · ventiladores (HP Victus, driver hp-wmi) — uso: fan [status|toggle]
+# CODE4U · ventiladores (HP Victus, driver hp-wmi) — uso: fan [status|menu|auto|silencio|max|toggle]
 # El driver solo deja dos modos al ventilador: pwm1_enable 2 = automático, 0 = al máximo
 # (no hay velocidad a mano). SILENCIO = automático + perfil de energía «ahorro»
 # (power-saver): la laptop limita la potencia, calienta menos y el ventilador gira más bajo.
-# Clic: AUTO → SILENCIO → MAX → AUTO. Escribir necesita la regla udev
+# Clic en la barra: menú para elegir. «toggle» (teclas especiales) pasa al siguiente:
+# AUTO → SILENCIO → MAX → AUTO. Escribir necesita la regla udev
 # system/udev/91-code4u-fans.rules (./install.sh --system).
 H=""
 # se corre cada 5 s: lee con «read» en vez de cat/cut/tr para no lanzar un proceso por dato
@@ -24,26 +25,40 @@ pwm(){ echo "$1" > "$H/pwm1_enable" 2>/dev/null || { notify-send -a OSD -u criti
 
 # SILENCIO no es un estado aparte: es «automático + perfil ahorro (ECO)». Así FAN y MODO nunca se contradicen:
 # si pones ECO en MODO, FAN dice SILENCIO, y si quitas ECO, FAN regresa a AUTO.
-case "${1:-status}" in
-  toggle)
+if [ "$mode" = 0 ]; then actual=max; elif [ "$perfil" = power-saver ]; then actual=silencio; else actual=auto; fi
+
+pedido=${1:-status}
+case "$pedido" in
+  toggle) case "$actual" in auto) pedido=silencio ;; silencio) pedido=max ;; *) pedido=auto ;; esac ;;
+  menu)
+    case "$actual" in auto) i=0 ;; silencio) i=1 ;; *) i=2 ;; esac
+    case "$("$HOME/.config/code4u/menu-barra" FAN "$i" "AUTO · automático" "SILENCIO · modo ECO" "MAX · al máximo")" in
+      0) exec "$0" auto ;; 1) exec "$0" silencio ;; 2) exec "$0" max ;; *) exit 0 ;;
+    esac ;;
+esac
+
+case "$pedido" in
+  auto|silencio|max)
     mkdir -p "$STATE"
-    if [ "$mode" = 0 ]; then                              # MAX → AUTO
-      pwm 2; msg="Automático"; nuevo=AUTO; lento=""
-    elif [ "$perfil" = power-saver ]; then                # SILENCIO → MAX (regresa el perfil de antes)
-      prev=$(cat "$ANTES" 2>/dev/null)
-      case "$prev" in balanced|performance) ;; *) prev=balanced ;; esac
-      pwm 0; msg="Al máximo"; nuevo=MAX; lento="$prev"
-    else                                                  # AUTO → SILENCIO
-      echo "$perfil" > "$ANTES"
-      nuevo=SILENCIO; lento=power-saver; msg="Silencio: modo ahorro (ECO), la laptop calienta menos"
+    lento=""
+    if [ "$pedido" = silencio ]; then
+      msg="Silencio: modo ahorro (ECO), la laptop calienta menos"
+      if [ "$perfil" != power-saver ]; then echo "$perfil" > "$ANTES"; lento=power-saver; fi
+    else
+      [ "$pedido" = max ] && msg="Al máximo" || msg="Automático"
+      if [ "$perfil" = power-saver ]; then                # salir de ECO: regresa el perfil de antes
+        lento=$(cat "$ANTES" 2>/dev/null)
+        case "$lento" in balanced|performance) ;; *) lento=balanced ;; esac
+      fi
     fi
+    if [ "$pedido" = max ]; then [ "$mode" = 0 ] || pwm 0; else [ "$mode" = 0 ] && pwm 2; fi
     # el perfil de energía tarda ~350 ms (lo aplica el firmware): la barra cambia ya y el perfil se pone detrás
     if [ -n "$lento" ]; then
-      echo "$nuevo" > "$PEND"
-      pkill -RTMIN+13 waybar
-      ( perfil_set "$lento"; rm -f "$PEND"; pkill -RTMIN+13 waybar ) &
+      echo "${pedido^^}" > "$PEND"
+      pkill -RTMIN+13 -x waybar
+      ( perfil_set "$lento" || notify-send -a OSD -u critical "VENTILADORES" "No se pudo cambiar el modo de energía"; rm -f "$PEND"; pkill -RTMIN+13 -x waybar ) &
     else
-      pkill -RTMIN+13 waybar
+      pkill -RTMIN+13 -x waybar
     fi
     notify-send -a OSD "VENTILADORES" "$msg" &
     wait ;;
@@ -51,6 +66,6 @@ case "${1:-status}" in
     read -r r1 < "$H/fan1_input"; read -r r2 < "$H/fan2_input"
     t=""; [ -f "$PEND" ] && [ -n "$(find "$PEND" -newermt '-3 seconds' 2>/dev/null)" ] && t=$(cat "$PEND")
     if [ -n "$t" ]; then c=${t,,}
-    elif [ "$mode" = 0 ]; then t="MAX"; c="max"; elif [ "$perfil" = power-saver ]; then t="SILENCIO"; c="silencio"; else t="AUTO"; c="auto"; fi
-    printf '{"text":"%s\\n%s","class":"%s","tooltip":"Ventiladores: %s / %s RPM · clic: AUTO → SILENCIO → MAX\\nSILENCIO = modo ECO"}\n' "$lbl" "$t" "$c" "$r1" "$r2" ;;
+    else t=${actual^^}; c=$actual; fi
+    printf '{"text":"%s\\n%s","class":"%s","tooltip":"Ventiladores: %s / %s RPM · clic para elegir\\nSILENCIO = modo ECO"}\n' "$lbl" "$t" "$c" "$r1" "$r2" ;;
 esac
