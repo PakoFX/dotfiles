@@ -2,11 +2,11 @@
 # CODE4U · selector de capturas con la pantalla en pausa (como en Windows).
 #   captura <carpeta> <salida.png>
 # Lo llama code4u/shot, que ANTES de abrirlo ya tomó la foto: aquí solo se elige qué parte guardar.
-# En la carpeta vienen: <monitor>.ppm, todo.ppm (si hay varios), monitors.json y clients.json (hyprctl).
+# En la carpeta vienen: <monitor>.ppm, monitors.json y clients.json (hyprctl).
 #   ÁREA (A) arrastrar · VENTANA (V) clic en una · COMPLETA (C o Enter) · TODAS (T) · Esc o clic derecho: salir
-# Termina con 0 = guardada, 3 = cancelada (o ya había uno abierto); cualquier otra cosa = falló.
+# Termina con 0 = guardada, 3 = cancelada; cualquier otra cosa = falló.
 # Colores en captura.css (plantilla en ~/dotfiles/.plantillas-tema).
-import fcntl, json, os, sys
+import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sin_nvidia
 
@@ -36,31 +36,31 @@ class Foto:
 
 def ventanas_de(mon, clientes):
     """Rectángulos (x, y, w, h) de las ventanas visibles en ese monitor, de la de más arriba a la de más abajo."""
-    activos = {mon["activeWorkspace"]["id"]}
-    especial = mon.get("specialWorkspace", {}).get("id", 0)
-    if especial:
-        activos.add(especial)
+    # por nombre: los escritorios especiales no traen "id"
+    especial = mon.get("specialWorkspace", {}).get("name", "")
+    activos = {mon["activeWorkspace"]["name"], especial} - {""}
     vis = [c for c in clientes if c.get("mapped", True) and not c.get("hidden") and c["monitor"] == mon["id"]
-           and (c["workspace"]["id"] in activos or c.get("pinned"))]
-    vis.sort(key=lambda c: (c["workspace"]["id"] != especial, not c.get("fullscreen"),
-                            not c.get("floating"), c.get("focusHistoryID", 0)))
+           and (c["workspace"]["name"] in activos or c.get("pinned"))]
+
+    def altura(c):
+        if c.get("fullscreen"):
+            return 1
+        if c.get("pinned") or (c.get("floating") and c.get("allowedOverFullscreen")):
+            return 0   # flotantes que se ven encima de una en pantalla completa
+        return 2 if c.get("floating") else 3
+    vis.sort(key=lambda c: (c["workspace"]["name"] != especial, altura(c), c.get("focusHistoryID", 0)))
     return [(c["at"][0] - mon["x"], c["at"][1] - mon["y"], *c["size"]) for c in vis]
 
 
 def main(carpeta, salida, al_abrir=None):
-    candado = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "code4u-captura.lock"), "w")
-    try:
-        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return CANCELADA
-
     sin_nvidia.poner()
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     gi.require_version("Gtk4LayerShell", "1.0")
     gi.require_version("Graphene", "1.0")
-    from gi.repository import Gdk, GLib, Graphene, Gtk, Gtk4LayerShell as Layer
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gdk, GdkPixbuf, GLib, Graphene, Gtk, Gtk4LayerShell as Layer
 
     if not Gtk.init_check() or not Layer.is_supported():
         return 1
@@ -71,7 +71,7 @@ def main(carpeta, salida, al_abrir=None):
 
     bucle = GLib.MainLoop()
     est = {"modo": "area", "codigo": CANCELADA}
-    lienzos = []
+    lienzos, piezas = [], []   # piezas: (foto, x, y, ancho, alto) de cada monitor
 
     def textura(w, h, datos):
         return Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(datos), w * 3)
@@ -83,12 +83,38 @@ def main(carpeta, salida, al_abrir=None):
         bucle.quit()
 
     def guardar(foto, x, y, w, h):
-        ok = textura(w, h, foto.recorte(x, y, w, h)).save_to_png(salida)
+        try:
+            ok = textura(w, h, foto.recorte(x, y, w, h)).save_to_png(salida)
+        except Exception as e:   # que nunca se quede la pantalla en pausa
+            print(f"captura: {e}", file=sys.stderr)
+            ok = False
         cerrar(0 if ok else 1)
 
     def todas():
-        t = Foto(os.path.join(carpeta, "todo.ppm"))
-        guardar(t, 0, 0, t.w, t.h)
+        """Junta las fotos congeladas según el acomodo de los monitores, a la escala del más nítido."""
+        try:
+            ok = juntar(piezas).savev(salida, "png", [], [])
+        except Exception as e:
+            print(f"captura: {e}", file=sys.stderr)
+            ok = False
+        cerrar(0 if ok else 1)
+
+    def juntar(piezas):
+        esc = max(f.w / w for f, _x, _y, w, _h in piezas)
+        x0, y0 = min(p[1] for p in piezas), min(p[2] for p in piezas)
+        ancho = max(round((x - x0 + w) * esc) for _f, x, _y, w, _h in piezas)
+        alto = max(round((y - y0 + h) * esc) for _f, _x, y, _w, h in piezas)
+        lienzo = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, ancho, alto)
+        lienzo.fill(0x000000FF)
+        for f, x, y, w, h in piezas:
+            pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(f.datos), GdkPixbuf.Colorspace.RGB, False, 8,
+                                                 f.w, f.h, f.w * 3)
+            px, py = round((x - x0) * esc), round((y - y0) * esc)
+            pw, ph = min(round(w * esc), ancho - px), min(round(h * esc), alto - py)
+            if (pw, ph) != (f.w, f.h):
+                pb = pb.scale_simple(pw, ph, GdkPixbuf.InterpType.BILINEAR)
+            pb.copy_area(0, 0, pw, ph, lienzo, px, py)
+        return lienzo
 
     def rect(x, y, w, h):
         return Graphene.Rect().init(x, y, w, h)
@@ -245,7 +271,9 @@ def main(carpeta, salida, al_abrir=None):
         Layer.set_keyboard_mode(win, Layer.KeyboardMode.EXCLUSIVE)
         for borde in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
             Layer.set_anchor(win, borde, True)
-        l = Lienzo(Foto(os.path.join(carpeta, nombre + ".ppm")), ventanas_de(monitores[nombre], clientes))
+        foto, g = Foto(os.path.join(carpeta, nombre + ".ppm")), gmon.get_geometry()
+        piezas.append((foto, g.x, g.y, g.width, g.height))
+        l = Lienzo(foto, ventanas_de(monitores[nombre], clientes))
         barra = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, margin_top=24, spacing=4)
         barra.add_css_class("barra")
         l.barra, l.botones = barra, {}
