@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+# CODE4U · selector de capturas con la pantalla en pausa (como en Windows).
+#   captura <carpeta> <salida.png>
+# Lo llama code4u/shot, que ANTES de abrirlo ya tomó la foto: aquí solo se elige qué parte guardar.
+# En la carpeta vienen: <monitor>.ppm, monitors.json y clients.json (hyprctl).
+#   ÁREA (A) arrastrar · VENTANA (V) clic en una · COMPLETA (C o Enter) · TODAS (T) · Esc o clic derecho: salir
+# Termina con 0 = guardada, 3 = cancelada; cualquier otra cosa = falló.
+# Colores en captura.css (plantilla en ~/dotfiles/.plantillas-tema).
+import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import sin_nvidia
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+CANCELADA = 3
+MINIMO = 5   # px: un arrastre más chico es un clic sin querer
+
+
+class Foto:
+    """Imagen PPM (P6, 8 bits) tal como la entrega grim."""
+    def __init__(self, ruta):
+        with open(ruta, "rb") as f:
+            if f.readline().strip() != b"P6":
+                raise ValueError(f"{ruta}: no es PPM")
+            self.w, self.h = map(int, f.readline().split())
+            f.readline()   # 255
+            self.datos = f.read()
+        if len(self.datos) != self.w * self.h * 3:
+            raise ValueError(f"{ruta}: imagen incompleta")
+
+    def recorte(self, x, y, w, h):
+        if (x, y, w, h) == (0, 0, self.w, self.h):
+            return self.datos
+        fila, v = self.w * 3, memoryview(self.datos)
+        return b"".join(v[(y + i) * fila + x * 3:(y + i) * fila + (x + w) * 3] for i in range(h))
+
+
+def ventanas_de(mon, clientes):
+    """Rectángulos (x, y, w, h) de las ventanas visibles en ese monitor, de la de más arriba a la de más abajo."""
+    # por nombre: los escritorios especiales no traen "id"
+    especial = mon.get("specialWorkspace", {}).get("name", "")
+    activos = {mon["activeWorkspace"]["name"], especial} - {""}
+    vis = [c for c in clientes if c.get("mapped", True) and not c.get("hidden") and c["monitor"] == mon["id"]
+           and (c["workspace"]["name"] in activos or c.get("pinned"))]
+
+    def altura(c):
+        if c.get("fullscreen"):
+            return 1
+        if c.get("pinned") or (c.get("floating") and c.get("allowedOverFullscreen")):
+            return 0   # flotantes que se ven encima de una en pantalla completa
+        return 2 if c.get("floating") else 3
+    vis.sort(key=lambda c: (c["workspace"]["name"] != especial, altura(c), c.get("focusHistoryID", 0)))
+    return [(c["at"][0] - mon["x"], c["at"][1] - mon["y"], *c["size"]) for c in vis]
+
+
+def main(carpeta, salida, al_abrir=None):
+    sin_nvidia.poner()
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    gi.require_version("Graphene", "1.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gdk, GdkPixbuf, GLib, Graphene, Gtk, Gtk4LayerShell as Layer
+
+    if not Gtk.init_check() or not Layer.is_supported():
+        return 1
+    with open(os.path.join(carpeta, "monitors.json")) as f:
+        monitores = {m["name"]: m for m in json.load(f)}
+    with open(os.path.join(carpeta, "clients.json")) as f:
+        clientes = json.load(f)
+
+    bucle = GLib.MainLoop()
+    est = {"modo": "area", "codigo": CANCELADA}
+    lienzos, piezas = [], []   # piezas: (foto, x, y, ancho, alto) de cada monitor
+
+    def textura(w, h, datos):
+        return Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(datos), w * 3)
+
+    def cerrar(codigo):
+        est["codigo"] = codigo
+        for l in lienzos:
+            l.get_root().set_visible(False)
+        bucle.quit()
+
+    def guardar(foto, x, y, w, h):
+        try:
+            ok = textura(w, h, foto.recorte(x, y, w, h)).save_to_png(salida)
+        except Exception as e:   # que nunca se quede la pantalla en pausa
+            print(f"captura: {e}", file=sys.stderr)
+            ok = False
+        cerrar(0 if ok else 1)
+
+    def todas():
+        """Junta las fotos congeladas según el acomodo de los monitores, a la escala del más nítido."""
+        try:
+            ok = juntar(piezas).savev(salida, "png", [], [])
+        except Exception as e:
+            print(f"captura: {e}", file=sys.stderr)
+            ok = False
+        cerrar(0 if ok else 1)
+
+    def juntar(piezas):
+        esc = max(f.w / w for f, _x, _y, w, _h in piezas)
+        x0, y0 = min(p[1] for p in piezas), min(p[2] for p in piezas)
+        ancho = max(round((x - x0 + w) * esc) for _f, x, _y, w, _h in piezas)
+        alto = max(round((y - y0 + h) * esc) for _f, _x, y, _w, h in piezas)
+        lienzo = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, ancho, alto)
+        lienzo.fill(0x000000FF)
+        for f, x, y, w, h in piezas:
+            pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(f.datos), GdkPixbuf.Colorspace.RGB, False, 8,
+                                                 f.w, f.h, f.w * 3)
+            px, py = round((x - x0) * esc), round((y - y0) * esc)
+            pw, ph = min(round(w * esc), ancho - px), min(round(h * esc), alto - py)
+            if (pw, ph) != (f.w, f.h):
+                pb = pb.scale_simple(pw, ph, GdkPixbuf.InterpType.BILINEAR)
+            pb.copy_area(0, 0, pw, ph, lienzo, px, py)
+        return lienzo
+
+    def rect(x, y, w, h):
+        return Graphene.Rect().init(x, y, w, h)
+
+    class Lienzo(Gtk.Widget):
+        """La foto congelada de un monitor, oscurecida menos lo que se está eligiendo."""
+        def __init__(self, foto, ventanas):
+            super().__init__(hexpand=True, vexpand=True)
+            self.foto, self.ventanas = foto, ventanas
+            self.tex = textura(foto.w, foto.h, foto.datos)
+            self.sel = self.inicio = self.barra = None
+            self.add_css_class("lienzo")
+            arr = Gtk.GestureDrag(button=1)
+            arr.connect("drag-begin", self.empieza)
+            arr.connect("drag-update", self.sigue)
+            arr.connect("drag-end", self.termina)
+            self.add_controller(arr)
+            mov = Gtk.EventControllerMotion()
+            mov.connect("enter", self.mueve)
+            mov.connect("motion", self.mueve)
+            mov.connect("leave", lambda *_: self.elegir(None) if est["modo"] == "ventana" else None)
+            self.add_controller(mov)
+            der = Gtk.GestureClick(button=3)
+            der.connect("pressed", lambda *_: cerrar(CANCELADA))
+            self.add_controller(der)
+
+        def elegir(self, sel):
+            if sel != self.sel:
+                self.sel = sel
+                self.queue_draw()
+
+        def limitar(self, x, y, w, h):
+            x2, y2 = min(x + w, self.get_width()), min(y + h, self.get_height())
+            x, y = max(x, 0), max(y, 0)
+            return (x, y, x2 - x, y2 - y) if x2 > x and y2 > y else None
+
+        def ventana_en(self, px, py):
+            for x, y, w, h in self.ventanas:
+                if x <= px < x + w and y <= py < y + h:
+                    return self.limitar(x, y, w, h)
+            return None
+
+        def mueve(self, _c, x, y):
+            if est["modo"] == "ventana":
+                self.elegir(self.ventana_en(x, y))
+
+        def empieza(self, _g, x, y):
+            if est["modo"] == "ventana":
+                self.elegir(self.ventana_en(x, y))
+                if self.sel:
+                    self.tomar()
+                return
+            self.inicio = (x, y)
+            self.barra.set_opacity(0)   # que no estorbe mientras se arrastra
+            self.barra.set_can_target(False)
+
+        def sigue(self, _g, dx, dy):
+            if self.inicio:
+                x, y = self.inicio
+                self.elegir(self.limitar(min(x, x + dx), min(y, y + dy), abs(dx), abs(dy)))
+
+        def termina(self, _g, dx, dy):
+            if not self.inicio:
+                return
+            self.sigue(_g, dx, dy)
+            self.inicio = None
+            if self.sel and self.sel[2] >= MINIMO and self.sel[3] >= MINIMO:
+                self.tomar()
+                return
+            self.elegir(None)
+            self.barra.set_opacity(1)
+            self.barra.set_can_target(True)
+
+        def pixeles(self):
+            """La selección en píxeles de la foto (con escala de pantalla no coinciden con los del widget)."""
+            x, y, w, h = self.sel
+            ex, ey = self.foto.w / self.get_width(), self.foto.h / self.get_height()
+            x1, y1 = min(round(x * ex), self.foto.w - 1), min(round(y * ey), self.foto.h - 1)
+            x2, y2 = min(round((x + w) * ex), self.foto.w), min(round((y + h) * ey), self.foto.h)
+            return x1, y1, max(1, x2 - x1), max(1, y2 - y1)
+
+        def tomar(self):
+            guardar(self.foto, *self.pixeles())
+
+        def completa(self):
+            guardar(self.foto, 0, 0, self.foto.w, self.foto.h)
+
+        def do_snapshot(self, s):
+            W, H = self.get_width(), self.get_height()
+            s.append_texture(self.tex, rect(0, 0, W, H))
+            velo = Gdk.RGBA(0, 0, 0, 0.45)
+            if not self.sel:
+                s.append_color(velo, rect(0, 0, W, H))
+                return
+            x, y, w, h = self.sel
+            for r in ((0, 0, W, y), (0, y + h, W, H - y - h), (0, y, x, h), (x + w, y, W - x - w, h)):
+                if r[2] > 0 and r[3] > 0:
+                    s.append_color(velo, rect(*r))
+            c, g = self.get_color(), 2
+            for r in ((x - g, y - g, w + 2 * g, g), (x - g, y + h, w + 2 * g, g), (x - g, y, g, h), (x + w, y, g, h)):
+                s.append_color(c, rect(*r))
+            # medida, junto a la esquina de abajo a la derecha
+            _, _, pw, ph = self.pixeles()
+            txt = self.create_pango_layout(f"{pw} × {ph}")
+            tw, th = txt.get_pixel_size()
+            tx = max(4, min(x + w - tw, W - tw - 8))
+            ty = y + h + 8 if y + h + th + 14 < H else y + h - th - 10
+            s.append_color(Gdk.RGBA(0, 0, 0, 0.75), rect(tx - 6, ty - 2, tw + 12, th + 4))
+            s.save()
+            s.translate(Graphene.Point().init(tx, ty))
+            s.append_layout(txt, c)
+            s.restore()
+
+    def poner_modo(modo):
+        est["modo"] = modo
+        for l in lienzos:
+            l.elegir(None)
+            l.set_cursor_from_name("crosshair" if modo == "area" else "pointer")
+            for m, b in l.botones.items():
+                (b.add_css_class if m == modo else b.remove_css_class)("activo")
+
+    def tecla(_c, val, _cod, _mods, lienzo):
+        k = (Gdk.keyval_name(Gdk.keyval_to_lower(val)) or "").lower()
+        if k == "escape":
+            cerrar(CANCELADA)
+        elif k in ("a", "v"):
+            poner_modo({"a": "area", "v": "ventana"}[k])
+        elif k in ("c", "return", "kp_enter"):
+            lienzo.completa()
+        elif k == "t" and len(lienzos) > 1:
+            todas()
+        else:
+            return False
+        return True
+
+    css = Gtk.CssProvider()
+    css.load_from_path(os.path.join(HERE, "captura.css"))
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    pantallas = [(g, g.get_connector()) for g in Gdk.Display.get_default().get_monitors()]
+    pantallas = [(g, n) for g, n in pantallas if n in monitores and os.path.exists(os.path.join(carpeta, n + ".ppm"))]
+    if not pantallas:
+        return 1
+    # la enfocada al final: la última que se abre se queda con el teclado
+    pantallas.sort(key=lambda p: bool(monitores[p[1]].get("focused")))
+    for gmon, nombre in pantallas:
+        win = Gtk.Window()
+        win.add_css_class("captura")
+        Layer.init_for_window(win)
+        Layer.set_namespace(win, "code4u-captura")
+        Layer.set_monitor(win, gmon)
+        Layer.set_layer(win, Layer.Layer.OVERLAY)
+        Layer.set_exclusive_zone(win, -1)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.EXCLUSIVE)
+        for borde in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_anchor(win, borde, True)
+        foto, g = Foto(os.path.join(carpeta, nombre + ".ppm")), gmon.get_geometry()
+        piezas.append((foto, g.x, g.y, g.width, g.height))
+        l = Lienzo(foto, ventanas_de(monitores[nombre], clientes))
+        barra = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, margin_top=24, spacing=4)
+        barra.add_css_class("barra")
+        l.barra, l.botones = barra, {}
+
+        def boton(texto, ayuda, fn, modo=None):
+            b = Gtk.Button(label=texto, tooltip_text=ayuda, can_focus=False)
+            b.connect("clicked", lambda *_: fn())
+            barra.append(b)
+            if modo:
+                l.botones[modo] = b
+        boton("󰩬  ÁREA", "Arrastra para elegir una parte (A)", lambda: poner_modo("area"), "area")
+        boton("󰖯  VENTANA", "Haz clic en una ventana (V)", lambda: poner_modo("ventana"), "ventana")
+        boton("󰍹  COMPLETA", "Toda esta pantalla (C o Enter)", l.completa)
+        if len(pantallas) > 1:
+            boton("󰍺  TODAS", "Todas las pantallas juntas (T)", todas)
+        boton("󰅖", "Cancelar (Esc)", lambda: cerrar(CANCELADA))
+
+        capas = Gtk.Overlay(child=l)
+        capas.add_overlay(barra)
+        win.set_child(capas)
+        tec = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        tec.connect("key-pressed", tecla, l)
+        win.add_controller(tec)
+        win.connect("close-request", lambda *_: cerrar(CANCELADA))
+        lienzos.append(l)
+    poner_modo("area")
+    for l in lienzos:
+        l.get_root().present()
+    if al_abrir:   # para pruebas
+        al_abrir(lienzos, poner_modo, tecla)
+    bucle.run()
+    Gdk.Display.get_default().sync()
+    return est["codigo"]
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("uso: captura <carpeta> <salida.png>  (lo normal es usar code4u/shot)")
+    sys.exit(main(sys.argv[1], sys.argv[2]))
