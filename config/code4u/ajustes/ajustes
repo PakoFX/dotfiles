@@ -9,6 +9,7 @@
 #   teclas especiales y Fn → teclas/teclas (lo lee hyprland.lua)
 #   luz nocturna           → ~/.config/hypr/hyprsunset.conf
 #   tiempos de inactividad → ~/.config/hypr/hypridle.conf
+#   al cerrar la tapa      → ~/.local/state/code4u/tapa (lo escribe y ejecuta code4u/tapa)
 #   tamaño de la barra     → barra/tamano
 #   transparencia          → wall/vidrio      ·  reloj 12/24 h → reloj formato
 # Colores en ajustes.css (plantilla en ~/dotfiles/.plantillas-tema).
@@ -39,6 +40,7 @@ IDLE = os.path.join(HOME, ".config/hypr/hypridle.conf")
 LUZ_ESTADO = os.path.join(RUN, "code4u-luz")
 LUZ_AUTO = os.path.join(STATE, "luz-auto")   # dice «no» si el horario está desactivado (lo escribe code4u/luz)
 LUZ = os.path.join(CODE4U, "luz")
+TAPA = os.path.join(CODE4U, "tapa")
 SFX_MUTE = os.path.join(CODE4U, "sfx/.mute")
 
 ENTRADA_DEF = {"repeat_delay": 250, "repeat_rate": 40, "sensitivity": 0.0,
@@ -1632,6 +1634,9 @@ def main():
 
     class Energia(Pagina):
         PERFILES = ["power-saver", "balanced", "performance"]
+        TAPAS = ["nada", "bloquear", "suspender", "apagar"]
+        TAPA_DESC = ("Con «No hacer nada» sigue encendida y sin bloquear: gasta batería y puede calentarse "
+                     "en la mochila.")
 
         def __init__(self, *a):
             super().__init__(*a)
@@ -1646,6 +1651,11 @@ def main():
             self.bat_desc = self.bat.get_first_child().get_last_child()
             self.fila(g, "Avisos", "Te avisa al 20 % y al 10 %; al 5 % se suspende sola para no perder tu trabajo.")
 
+            g = self.grupo("Tapa de la laptop")
+            self.tapa_dd, self.p_tapa = self.lista(["No hacer nada", "Bloquear", "Suspender", "Apagar"], self.cambiar_tapa)
+            f = self.fila(g, "Al cerrar la tapa", self.TAPA_DESC, self.tapa_dd)
+            self.tapa_desc = f.get_first_child().get_last_child()
+
             g = self.grupo("Cuando no usas la computadora")
             self.idle = {}
             for k, titulo, desc in [
@@ -1659,6 +1669,9 @@ def main():
                 self.fila(g, titulo, desc, dd)
             self.nota("Mientras ves un video o juegas en pantalla completa, normalmente no se bloquea.")
 
+        def cambiar_tapa(self, i):
+            trabajo(lambda: cmd(TAPA, "poner", self.TAPAS[i]))
+
         def cambiar_idle(self, k, i):
             def hacer():
                 t = leer_idle()
@@ -1669,10 +1682,15 @@ def main():
         def mostrar(self):
             def leer():
                 return (cmd("powerprofilesctl", "get"),
-                        cmd("bash", "-c", "upower -i $(upower -e | grep -m1 BAT)"), leer_idle())
+                        cmd("bash", "-c", "upower -i $(upower -e | grep -m1 BAT)"), leer_idle(), cmd(TAPA))
 
             def pintar(r):
-                p, bat, t = r
+                p, bat, t, tapa = r
+                self.tapa_dd.set_sensitive(tapa in self.TAPAS)
+                self.tapa_desc.set_text(self.TAPA_DESC if tapa in self.TAPAS else
+                                        "Ahora la decide el sistema. Para elegirla aquí, corre: ./install.sh --system")
+                if tapa in self.TAPAS:
+                    self.p_tapa(self.TAPAS.index(tapa))
                 if p in self.PERFILES:
                     self.p_modo(self.PERFILES.index(p))
                 pct = re.search(r"percentage:\s*([\d.]+)%", bat)

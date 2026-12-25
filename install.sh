@@ -106,6 +106,11 @@ if [ ! -f "$HOME/.config/hypr/wall/code4u-loop.mp4" ] && command -v uv >/dev/nul
 fi
 
 if [ $SYS = 1 ]; then
+  # laptops: systemd ignora la tapa y lo que pasa al cerrarla se elige en Ajustes → Energía (config/code4u/tapa)
+  if [ -d /proc/acpi/button/lid ]; then
+    sudo install -Dm644 "$DOTS/system/logind/50-tapa.conf" /etc/systemd/logind.conf.d/50-tapa.conf
+    sudo systemctl reload systemd-logind
+  fi
   say "Sistema (sudo): greetd, servicios, teclado latam"
   sudo install -m644 "$DOTS/system/greetd/config.toml" /etc/greetd/config.toml
   sudo install -Dm644 "$DOTS/system/udev/90-code4u-gpus.rules" /etc/udev/rules.d/90-code4u-gpus.rules
